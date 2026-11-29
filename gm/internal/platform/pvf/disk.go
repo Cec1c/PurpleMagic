@@ -199,6 +199,14 @@ type DiskArchive struct {
 	chunks     *boundedCache[int, []byte]
 	texts      *boundedCache[string, string]
 	directory  *boundedCache[int64, []byte]
+
+	// prefetch is a build-scoped, unbounded table used by offline index builds.
+	// It is deliberately kept outside the bounded caches and outside CacheStats
+	// so the running server keeps its documented memory contract; only offline
+	// Build* entry points enable it, and they Release it when the build ends.
+	prefetch      map[int][]byte
+	prefetchPages map[int64][]byte
+	prefetchByte  int64
 }
 
 type DiskStats struct{ ChunkBytes, TextBytes, ChunkEntries, TextEntries, DirectoryBytes, DirectoryPages int }
@@ -380,6 +388,9 @@ func (d *DiskArchive) readRecord(position int64) (diskRecord, error) {
 	const perPage = diskDirectoryPage / diskRecordSize
 	number := position / perPage
 	page, ok := d.directory.get(number)
+	if !ok && d.prefetchPages != nil {
+		page, ok = d.prefetchPages[number]
+	}
 	if !ok {
 		size := min(int64(diskDirectoryPage), (d.count-number*perPage)*diskRecordSize)
 		page = make([]byte, size)
@@ -447,10 +458,10 @@ func (d *DiskArchive) ReadText(value string) (string, error) {
 	return text, nil
 }
 
-func (d *DiskArchive) chunk(idx int) ([]byte, error) {
-	if chunk, ok := d.chunks.get(idx); ok {
-		return chunk, nil
-	}
+// decodeChunk decrypts and inflates one body group without touching either
+// cache. The prefetch table and the bounded LRU both build on it, so an offline
+// build and a live server read byte-identical group content.
+func (d *DiskArchive) decodeChunk(idx int) ([]byte, error) {
 	if idx < 0 || idx >= len(d.core.groups) {
 		return nil, ErrInvalidArchive
 	}
@@ -478,6 +489,22 @@ func (d *DiskArchive) chunk(idx int) ([]byte, error) {
 	}
 	if len(chunk) != group.originalSize {
 		return nil, ErrInvalidArchive
+	}
+	return chunk, nil
+}
+
+func (d *DiskArchive) chunk(idx int) ([]byte, error) {
+	if d.prefetch != nil {
+		if chunk, ok := d.prefetch[idx]; ok {
+			return chunk, nil
+		}
+	}
+	if chunk, ok := d.chunks.get(idx); ok {
+		return chunk, nil
+	}
+	chunk, err := d.decodeChunk(idx)
+	if err != nil {
+		return nil, err
 	}
 	d.chunks.put(idx, chunk, cap(chunk))
 	return chunk, nil
@@ -510,8 +537,78 @@ func (d *DiskArchive) Close() error {
 		d.pvf = nil
 	}
 	d.core = nil
+	d.prefetch = nil
+	d.prefetchPages = nil
+	d.prefetchByte = 0
 	d.chunks = newBoundedCache[int, []byte](diskChunkBudget)
 	d.texts = newBoundedCache[string, string](diskTextBudget)
 	d.directory = newBoundedCache[int64, []byte](diskDirectoryBudget)
 	return err
+}
+
+// Prefetch materialises every body group and every directory page in memory for
+// an offline build.
+//
+// The bounded caches are sized for a running server, where one lookup touches a
+// single group and a couple of directory pages. An offline index build instead
+// walks every document spread over every group and every directory page, so the
+// window is evicted long before reuse and the same bytes are decompressed tens
+// of thousands of times; profiling shows that inflation dominates the build.
+//
+// Prefetch reads and inflates each byte once. The retained bytes stay outside
+// CacheStats so the running server keeps its documented bounded-cache contract;
+// callers must Release when the build finishes.
+func (d *DiskArchive) Prefetch(ctx context.Context) (groups int, bytes int64, err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.core == nil {
+		return 0, 0, ErrDiskClosed
+	}
+	if d.prefetch != nil {
+		return len(d.prefetch), d.prefetchByte, nil
+	}
+	store := make(map[int][]byte, len(d.core.groups))
+	var used int64
+	for idx := range d.core.groups {
+		if idx%256 == 0 {
+			if err = ctx.Err(); err != nil {
+				return 0, used, err
+			}
+		}
+		chunk, e := d.decodeChunk(idx)
+		if e != nil {
+			return 0, used, e
+		}
+		store[idx] = chunk
+		used += int64(cap(chunk))
+	}
+	const perPage = diskDirectoryPage / diskRecordSize
+	pages := make(map[int64][]byte, d.count/perPage+1)
+	for number := int64(0); number*perPage < d.count; number++ {
+		if number%256 == 0 {
+			if err = ctx.Err(); err != nil {
+				return 0, used, err
+			}
+		}
+		size := min(int64(diskDirectoryPage), (d.count-number*perPage)*diskRecordSize)
+		page := make([]byte, size)
+		if _, e := d.index.ReadAt(page, diskHeaderSize+number*diskDirectoryPage); e != nil {
+			return 0, used, e
+		}
+		pages[number] = page
+		used += int64(cap(page))
+	}
+	d.prefetch = store
+	d.prefetchPages = pages
+	d.prefetchByte = used
+	return len(store), used, nil
+}
+
+// Release drops the build-scoped prefetch tables. Idempotent.
+func (d *DiskArchive) Release() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.prefetch = nil
+	d.prefetchPages = nil
+	d.prefetchByte = 0
 }

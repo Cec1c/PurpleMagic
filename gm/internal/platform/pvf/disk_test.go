@@ -339,3 +339,85 @@ func TestRealDiskTextParity(t *testing.T) {
 	}
 	t.Logf("%d distributed real-file samples match; cache %+v", count, stats)
 }
+
+func TestDiskPrefetchMatchesBoundedReadsAndKeepsCacheStats(t *testing.T) {
+	for _, protected := range []bool{false, true} {
+		t.Run(map[bool]string{false: "nkpi", true: "protected"}[protected], func(t *testing.T) {
+			path, idx, digest, ref := diskFixture(t, protected)
+			d, err := OpenDisk(path, idx, digest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cold := map[string]string{}
+			for _, file := range ref.files {
+				text, err := d.ReadText(file.ArchivePath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				cold[file.ArchivePath] = text
+			}
+			groups, bytes, err := d.Prefetch(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if groups != len(d.core.groups) || bytes <= 0 || d.prefetchByte != bytes {
+				t.Fatalf("prefetch reported %d groups / %d bytes", groups, bytes)
+			}
+			if d.prefetch == nil || d.prefetchPages == nil {
+				t.Fatal("prefetch tables missing")
+			}
+			stats := d.CacheStats()
+			if stats.ChunkBytes > diskChunkBudget || stats.TextBytes > diskTextBudget || stats.DirectoryBytes > diskDirectoryBudget {
+				t.Fatal("prefetch leaked into bounded cache stats", stats)
+			}
+			for _, file := range ref.files {
+				text, err := d.ReadText(file.ArchivePath)
+				if err != nil || text != cold[file.ArchivePath] {
+					t.Fatalf("read after prefetch differs: %s: %v", file.ArchivePath, err)
+				}
+			}
+			if again, againBytes, err := d.Prefetch(context.Background()); err != nil || again != groups || againBytes != bytes {
+				t.Fatalf("prefetch is not idempotent: %d %d %v", again, againBytes, err)
+			}
+			d.Release()
+			d.Release()
+			if d.prefetch != nil || d.prefetchPages != nil || d.prefetchByte != 0 {
+				t.Fatal("release left tables")
+			}
+			if _, err := d.ReadText("dir/test.ani"); err != nil {
+				t.Fatal("read after release", err)
+			}
+			if err := d.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if d.prefetch != nil || d.prefetchPages != nil {
+				t.Fatal("close left tables")
+			}
+			if _, _, err := d.Prefetch(context.Background()); !errors.Is(err, ErrDiskClosed) {
+				t.Fatalf("prefetch after close: %v", err)
+			}
+		})
+	}
+}
+
+func TestDiskPrefetchHonoursCancellation(t *testing.T) {
+	path, idx, digest, ref := diskFixture(t, false)
+	d, err := OpenDisk(path, idx, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := d.Prefetch(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled prefetch: %v", err)
+	}
+	if d.prefetch != nil || d.prefetchPages != nil {
+		t.Fatal("cancelled prefetch retained tables")
+	}
+	for _, file := range ref.files {
+		if _, err := d.ReadText(file.ArchivePath); err != nil {
+			t.Fatal("read after cancelled prefetch", err)
+		}
+	}
+}
