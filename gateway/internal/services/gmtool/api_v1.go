@@ -59,6 +59,8 @@ func (s *Server) v1Routes() http.Handler {
 	writes := http.NewServeMux()
 	s.v1OperationRoutes(mux, writes)
 	mux.HandleFunc("GET /api/v1/settings/system", s.v1SystemSettings)
+	mux.HandleFunc("GET /api/v1/abyss/tuning", s.v1AbyssTuning)
+	writes.HandleFunc("POST /api/v1/abyss/tuning", s.v1AbyssTuning)
 	writes.HandleFunc("POST /api/v1/settings/system", s.v1SystemSettings)
 	mux.HandleFunc("GET /api/v1/characters/{characterId}/rename-operations", s.v1RenameLog)
 	writes.HandleFunc("POST /api/v1/characters/{characterId}/rename-operations/preview", s.v1RenameOperation)

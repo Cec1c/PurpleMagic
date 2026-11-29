@@ -6,6 +6,7 @@ import {
   Mail,
   ScrollText,
   WandSparkles,
+  Sparkles,
   Gift,
   CalendarDays,
   ShieldCheck,
@@ -42,6 +43,7 @@ import {
   type PageProps,
 } from "./ui";
 import { AccountManagerModal } from "./AccountManagerModal";
+import { AbyssTuningPage } from "./pages/AbyssTuning";
 import { Inventory } from "./pages/Inventory";
 import { Dashboard } from "./pages/Dashboard";
 import { Players, PlayerPicker } from "./pages/Players";
@@ -101,6 +103,7 @@ const navigation = [
   },
   { id: "anti-cheat", label: "反作弊", icon: ShieldCheck, title: "反作弊", sub: "查看通关与异常频率，管理账号和 IP 封禁。" },
   { id: "activities", label: "活动管理", icon: CalendarDays, title: "游戏活动", sub: "管理全服活动开关，查看实际生效状态。" },
+  { id: "abyss", label: "深渊设置", icon: Sparkles, title: "深渊设置", sub: "调整深渊爆率倍率、稀有度档位与史诗落地窗口。" },
   { id: "benefits", label: "福利规则", icon: Gift, title: "福利规则", sub: "全局奖励自动发放，查看每个账号与角色的发放情况。" },
   {
     id: "accounts",
@@ -664,7 +667,7 @@ export function App() {
                 <LoginPanel />
               ) : live &&
                 !live.current &&
-                !["query", "accounts", "settings", "system", "quests", "mail", "benefits", "activities", "anti-cheat"].includes(section) ? (
+                !["query", "accounts", "settings", "system", "quests", "mail", "benefits", "activities", "anti-cheat", "abyss"].includes(section) ? (
                 <div className="glass content-panel empty-character-panel">
                   <Empty
                     title="选择一位角色开始管理"
@@ -721,6 +724,8 @@ export function App() {
                     <ActivitiesPage {...props} />
                   ) : section === "benefits" ? (
                     <BenefitsPage {...props} />
+                  ) : section === "abyss" ? (
+                    <AbyssTuningPage />
                   ) : section === "system" ? (
                     <SystemSettings {...props} />
                   ) : section === "gm" ? (

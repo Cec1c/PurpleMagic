@@ -73,6 +73,8 @@ type Config struct {
 	// WWWRoot 非空时优先从磁盘读取前端文件，便于调试。
 	WWWRoot string
 	// ItemIndexCachePath 非空时把 PVF 物品索引缓存到该文件。
+	// Runtime 是游戏侧管理接口客户端；外部 GM 服务用它转发深渊调参等运行态设置。
+	Runtime            *adminapi.Client
 	ItemIndexCachePath string
 	// PVFPath / DatabaseLabel 只用于状态栏展示。
 	PVFPath       string

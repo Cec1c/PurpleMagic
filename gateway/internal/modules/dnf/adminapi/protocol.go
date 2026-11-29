@@ -12,7 +12,28 @@ import (
 const Version = 1
 const Path = "/api/game/admin"
 
+// AbyssTuning 是深渊爆率调参项：字段为空表示这一项不改。
+type AbyssTuning struct {
+	Scale  *int    `json:"scale,omitempty"`
+	Rarity *string `json:"rarity,omitempty"`
+	Window *string `json:"window,omitempty"`
+}
+
+// AbyssTuningState 是游戏侧回传的当前值与生效方式。
+type AbyssTuningState struct {
+	Scale      int    `json:"scale"`
+	Rarity     string `json:"rarity"`
+	Window     string `json:"window"`
+	ScalePath  string `json:"scalePath"`
+	RarityPath string `json:"rarityPath"`
+	WindowPath string `json:"windowPath"`
+	ScaleHot   bool   `json:"scaleHot"`
+	RarityHot  bool   `json:"rarityHot"`
+	WindowHot  bool   `json:"windowHot"`
+}
+
 type Request struct {
+	AbyssTuning     *AbyssTuning                `json:"abyssTuning,omitempty"`
 	InventoryEdit   *InventoryEditRequest       `json:"inventoryEdit,omitempty"`
 	QQChange        *qqbinding.Change           `json:"qqChange,omitempty"`
 	QQCheck         *qqbinding.CheckResult      `json:"qqCheck,omitempty"`
@@ -36,6 +57,7 @@ type Request struct {
 }
 
 type Response struct {
+	AbyssTuning        *AbyssTuningState            `json:"abyssTuning,omitempty"`
 	InventoryEdit      *InventoryEditStatus         `json:"inventoryEdit,omitempty"`
 	QQChecks           []qqbinding.Check            `json:"qqChecks,omitempty"`
 	QQChanged          bool                         `json:"qqChanged,omitempty"`

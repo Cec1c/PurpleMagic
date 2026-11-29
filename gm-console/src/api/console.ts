@@ -14,6 +14,15 @@ import { emptyState, type DTO, type Pending } from "./model";
 import { refreshOperation } from "./refresh";
 import { prepareOperation, executeOperation } from "./operations";
 
+export type AbyssTuning = {
+  scale: number;
+  rarity: string;
+  window: string;
+  scaleHot: boolean;
+  rarityHot: boolean;
+  windowHot: boolean;
+};
+
 export const containers: Record<InventoryTab, string[]> = {
   bag: [
     "equipment",
@@ -1373,6 +1382,14 @@ export class ConsoleAPI {
       ? (await this.http.get<{carbonMode:boolean}>("/api/v1/settings/system", signal)).data
       : await this.http.post<{carbonMode:boolean}>("/api/v1/settings/system", {carbonMode:enabled});
     if (!signal.aborted) { this.meta.systemSettings = data; this.publish(); }
+  }
+
+  async abyssTuning() {
+    const { data } = await this.http.get<AbyssTuning>("/api/v1/abyss/tuning");
+    return data;
+  }
+  async saveAbyssTuning(input: { scale?: number; rarity?: string; window?: string }) {
+    return await this.http.post<AbyssTuning>("/api/v1/abyss/tuning", input);
   }
   async premium() {
     const id = this.current, c = this.state.characters.find(c => c.id === id);

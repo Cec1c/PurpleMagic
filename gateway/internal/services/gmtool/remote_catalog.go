@@ -540,7 +540,7 @@ func NewCatalog(ctx context.Context, cfg Config, source dnfpvf.Source) (*Server,
 	if cfg.Logger == nil {
 		cfg.Logger = func(string, ...any) {}
 	}
-	s := &Server{cfg: cfg, deps: Deps{PVF: func() (dnfpvf.Source, error) { return source, nil }}, sessions: make(map[string]time.Time), failures: make(map[string][]time.Time), grants: make(map[string]grantRecord), pvf: newPVFCache()}
+	s := &Server{cfg: cfg, deps: Deps{PVF: func() (dnfpvf.Source, error) { return source, nil }, Runtime: cfg.Runtime}, sessions: make(map[string]time.Time), failures: make(map[string][]time.Time), grants: make(map[string]grantRecord), pvf: newPVFCache()}
 	if err := s.loadRememberedSessions(); err != nil {
 		return nil, err
 	}

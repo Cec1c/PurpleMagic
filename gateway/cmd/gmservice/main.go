@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"dnf90.local/gateway/internal/modules/dnf/adminapi"
 	dnfpvf "dnf90.local/gateway/internal/platform/pvf"
 	"dnf90.local/gateway/internal/servicehttp"
 	"dnf90.local/gateway/internal/services/gmtool"
@@ -37,6 +38,8 @@ type config struct {
 	ItemIndexPath    string             `json:"itemIndexPath"`
 	CatalogToken     string             `json:"catalogToken"`
 	Gateway          servicehttp.Config `json:"gateway"`
+	GameAPI          string             `json:"gameApi,omitempty"`
+	GameToken        string             `json:"gameToken,omitempty"`
 	ScanSeconds      int                `json:"scanSeconds"`
 	ScanEnabled      bool               `json:"scanEnabled"`
 }
@@ -97,7 +100,13 @@ func run(ctx context.Context, path string) error {
 	if c.SessionStorePath == "" {
 		c.SessionStorePath = c.QueuePath + ".sessions.json"
 	}
-	s, e := gmtool.NewCatalog(ctx, gmtool.Config{Password: c.LoginKeySHA256, LoginKeySHA256: c.LoginKeySHA256, SessionStorePath: c.SessionStorePath, ItemIndexCachePath: c.ItemIndexPath, Logger: logger}, source)
+	var runtime *adminapi.Client
+	if c.GameAPI != "" || c.GameToken != "" {
+		if runtime, e = adminapi.NewClient(c.GameAPI, c.GameToken); e != nil {
+			return e
+		}
+	}
+	s, e := gmtool.NewCatalog(ctx, gmtool.Config{Runtime: runtime, Password: c.LoginKeySHA256, LoginKeySHA256: c.LoginKeySHA256, SessionStorePath: c.SessionStorePath, ItemIndexCachePath: c.ItemIndexPath, Logger: logger}, source)
 	if e != nil {
 		return e
 	}
