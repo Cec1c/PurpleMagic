@@ -130,6 +130,15 @@ type ItemDetailBuildReport struct {
 	Bytes       int64  `json:"bytes"`
 }
 
+// chunkPrefetcher is implemented by platform archives. Offline builds use it to
+// inflate each body group and read each directory page once instead of thrashing
+// the caches that are sized for a running server; sources without the capability
+// keep their current behaviour.
+type chunkPrefetcher interface {
+	Prefetch(context.Context) (groups int, bytes int64, err error)
+	Release()
+}
+
 // BuildItemDetails performs an offline, sequential compilation. A validated
 // archive digest and parser version identify each immutable index generation.
 func BuildItemDetails(ctx context.Context, source dnfpvf.Source, summaryPath string, log func(string, ...any)) (ItemDetailBuildReport, error) {
@@ -161,6 +170,17 @@ func BuildItemDetails(ctx context.Context, source dnfpvf.Source, summaryPath str
 	}
 	if err := os.MkdirAll(filepath.Dir(report.Path), 0700); err != nil {
 		return report, err
+	}
+	// Only now is the index really rebuilt: the reuse check above returns early.
+	// A source that cannot prefetch keeps the bounded-cache path, and a failed
+	// prefetch degrades to it instead of failing the build.
+	if prefetcher, ok := source.(chunkPrefetcher); ok {
+		if groups, bytes, e := prefetcher.Prefetch(ctx); e == nil {
+			log("item detail archive prefetched", "groups", groups, "bytes", bytes)
+			defer prefetcher.Release()
+		} else {
+			log("item detail archive prefetch skipped", "error", e)
+		}
 	}
 	s := &Server{cfg: Config{Logger: log}, deps: Deps{PVF: func() (dnfpvf.Source, error) { return source, nil }}, pvf: newPVFCache()}
 	ix := newItemIndex(summaryPath, s, log)

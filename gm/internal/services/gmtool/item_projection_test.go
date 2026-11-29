@@ -3,6 +3,7 @@ package gmtool
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	dnfpvf "github.com/Cec1c/DNF90GM/internal/modules/dnf/pvf"
 	"os"
 	"path/filepath"
@@ -163,5 +164,51 @@ func TestV1ItemDetailContract(t *testing.T) {
 	second, _ := json.Marshal(result["data"])
 	if status != 200 || string(first) != string(second) || source.reads != before {
 		t.Fatal("indexed API changed projection or read PVF", status, result)
+	}
+}
+
+type prefetchSpy struct {
+	*itemCacheTestSource
+	prefetches, releases int
+	fail                 bool
+}
+
+func (s *prefetchSpy) Prefetch(context.Context) (int, int64, error) {
+	s.prefetches++
+	if s.fail {
+		return 0, 0, errors.New("prefetch unavailable")
+	}
+	return 1, 1, nil
+}
+
+func (s *prefetchSpy) Release() { s.releases++ }
+
+func TestBuildItemDetailsPrefetchesOnlyForRebuild(t *testing.T) {
+	source := &prefetchSpy{itemCacheTestSource: detailFixture()}
+	summary := filepath.Join(t.TempDir(), "items.json")
+	first, err := BuildItemDetails(context.Background(), source, summary, nil)
+	if err != nil || first.Reused {
+		t.Fatal(first, err)
+	}
+	if source.prefetches != 1 || source.releases != 1 {
+		t.Fatalf("rebuild prefetched %d times, released %d", source.prefetches, source.releases)
+	}
+	repeated, err := BuildItemDetails(context.Background(), source, summary, nil)
+	if err != nil || !repeated.Reused {
+		t.Fatal(repeated, err)
+	}
+	if source.prefetches != 1 || source.releases != 1 {
+		t.Fatalf("reuse prefetched again: %d/%d", source.prefetches, source.releases)
+	}
+}
+
+func TestBuildItemDetailsSurvivesPrefetchFailure(t *testing.T) {
+	source := &prefetchSpy{itemCacheTestSource: detailFixture(), fail: true}
+	report, err := BuildItemDetails(context.Background(), source, filepath.Join(t.TempDir(), "items.json"), nil)
+	if err != nil || report.Items != 1 {
+		t.Fatal("prefetch failure blocked the build", report, err)
+	}
+	if source.prefetches != 1 || source.releases != 0 {
+		t.Fatalf("failed prefetch released: %d/%d", source.prefetches, source.releases)
 	}
 }
