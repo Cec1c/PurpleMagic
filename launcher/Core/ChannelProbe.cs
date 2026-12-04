@@ -23,7 +23,7 @@ public static class ChannelProbe
     public static void ValidateConfiguration(PlayerProfile profile) =>
         ValidateDirectoryServer(profile.ChannelServerId, profile.ChannelServerId, profile.PreviousChannelServerId);
 
-    public static async Task<ChannelProbeResult> Check(PlayerProfile profile, Action<string>? progress = null)
+    public static async Task<ChannelProbeResult> Check(PlayerProfile profile, Action<string>? progress = null, CancellationToken cancellation = default)
     {
         ValidateConfiguration(profile);
         var stage = "C01";
@@ -31,11 +31,14 @@ public static class ChannelProbe
         {
             progress?.Invoke("正在检测频道入口…");
             using var connection = new TcpClient { NoDelay = true };
-            using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6)))
+            using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation)) {
+                timeout.CancelAfter(TimeSpan.FromSeconds(6));
                 await connection.ConnectAsync(profile.GameHost, profile.BootstrapPort, timeout.Token);
+            }
             await using var stream = connection.GetStream();
             stage = "C02";
-            using var exchange = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+            using var exchange = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            exchange.CancelAfter(TimeSpan.FromSeconds(12));
             var cancel = exchange.Token;
             await stream.WriteAsync(Request(0x0b, 43), cancel);
             var ack = await ReadPacket(stream, 0x0c, cancel);
@@ -63,7 +66,8 @@ public static class ChannelProbe
             var selected = ports.OrderBy(port => port == 10010 ? 0 : 1).ThenBy(port => port).Take(3).ToArray();
             await Task.WhenAll(selected.Select(async port => {
                 using var game = new TcpClient();
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+                timeout.CancelAfter(TimeSpan.FromSeconds(6));
                 await game.ConnectAsync(profile.GameHost, port, timeout.Token);
             }));
             return new ChannelProbeResult(count, selected.Length, ports.Select(port => port - 10000).ToArray()) { ServerId = serverId };
