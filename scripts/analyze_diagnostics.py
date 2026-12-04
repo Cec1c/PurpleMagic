@@ -90,7 +90,7 @@ def evidence_timeline(events, end_reason=None):
             omitted.append(dict(first_index=i, last_index=i, first_sequence=e['sequence'], last_sequence=e['sequence'], count=1))
     terminal = [e for e in events if e.get('reason') == 'native_exception' and
                 e.get('fields', {}).get('first_chance', {}).get('value') == 0]
-    exits = [e for e in events if e.get('reason') == 'game_exit']
+    exits = [e for e in events if e.get('reason') in {'game_exit', 'process_exited', 'process_early_exit'}]
     disconnections = [e for e in events if e.get('reason') == 'business_disconnect']
     state = 'unhandled_crash' if terminal else 'business_disconnected' if disconnections else 'exited' if exits else 'recording' if end_reason == 'recording' else 'no_crash_observed'
     return dict(critical_events=[events[i] for i in important],
@@ -384,6 +384,84 @@ def analyze_contract_v1_bundle(archive, entries, manifest):
     }
 
 
+def analyze_doctor(archive, entries, manifest):
+    allowed = {'summary.txt', 'manifest.json', 'integrity.json', 'events.jsonl', 'telemetry.jsonl', 'crash-evidence.json'}
+    names = {entry.filename for entry in entries}
+    if not allowed - {'crash-evidence.json'} <= names or not names <= allowed:
+        raise ValueError('Doctor bundle file list')
+    limits = {'summary.txt': 16384, 'manifest.json': 65536, 'integrity.json': 8192,
+              'events.jsonl': 512 * 1024, 'telemetry.jsonl': 128 * 1024, 'crash-evidence.json': 128 * 1024 + 1024}
+    if any(entry.file_size > limits[entry.filename] for entry in entries):
+        raise ValueError('Doctor bundle byte budget')
+    sensitive = re.compile(r'token|secret|password|passwd|pwd|cookie|auth|credential|ticket|private_key|session_key|api_key|dsn|command_line|arguments|login_request_body|chat|account', re.I)
+    def clean(value):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if sensitive.search(key) or key in {'install_path', 'sensitive_command_line'}:
+                    raise ValueError('Sensitive doctor field: ' + key)
+                clean(item)
+        elif isinstance(value, list):
+            for item in value: clean(item)
+    integrity = json.loads(archive.read('integrity.json'))
+    clean(manifest); clean(integrity)
+    if integrity != manifest['summary']['integrity'] or integrity['client_session_id'] != manifest['summary']['session_id']:
+        raise ValueError('Doctor integrity/session mismatch')
+    counters = ['first_event_seq', 'last_event_seq', 'queue_dropped', 'tier1_evicted_middle', 'critical_events_lost',
+                'duplicate_events_collapsed', 'truncated_records', 'disk_write_failures', 'budget_bytes_used', 'budget_bytes_limit']
+    if any(type(integrity.get(key)) is not int or integrity[key] < 0 for key in counters):
+        raise ValueError('Doctor integrity counters')
+    if integrity['completion_status'] not in {'complete', 'degraded_overflow', 'degraded_disk_error', 'incomplete_active'}:
+        raise ValueError('Doctor completion state')
+    if integrity['last_event_seq'] != manifest['last_sequence'] or integrity['budget_bytes_limit'] != 512 * 1024:
+        raise ValueError('Doctor sequence/budget metadata')
+    from jsonschema import Draft202012Validator
+    schema = json.loads((Path(__file__).resolve().parents[1] / 'docs/diagnostics/record-v4.schema.json').read_text(encoding='utf-8'))
+    validator = Draft202012Validator(schema)
+    tracks = {}; all_sequences = set(); partition_bytes = dict(head=0, middle=0, tail=0)
+    anchors = {'session_start', 'process_started', 'game_bound', 'image_properties', 'metadata_verified', 'client_verified', 'channel_verified', 'doctor_scan'}
+    terminal = {'business_disconnect', 'game_exit', 'process_exited', 'process_early_exit', 'native_exception', 'final_server_context', 'doctor_scan_final'}
+    gaps = []
+    for name in ('events.jsonl', 'telemetry.jsonl'):
+        raw = archive.read(name)
+        if raw and not raw.endswith(b'\n'): raise ValueError('Incomplete doctor JSONL')
+        previous = 0; rows = []
+        for line in raw.splitlines(keepends=True):
+            row = json.loads(line); clean(row)
+            if row.get('type') == 'trace_gap':
+                if name != 'events.jsonl': raise ValueError('Gap in telemetry')
+                for key in ('tier1_evicted_middle', 'critical_events_lost', 'truncated_records', 'queue_dropped'):
+                    if row.get(key) != integrity[key]: raise ValueError('Gap counters mismatch')
+                gaps.append(row); partition_bytes['middle'] += len(line); continue
+            validator.validate(row)
+            seq = row['sequence']
+            if seq <= previous or seq in all_sequences or seq > manifest['last_sequence'] or row['session_id'] != integrity['client_session_id']:
+                raise ValueError('Doctor sequence/session mismatch')
+            previous = seq; all_sequences.add(seq)
+            if name == 'telemetry.jsonl':
+                if row['type'] != 'performance' or not set(row['fields']) <= {'cpu_pct','ws_mb','private_mb','vm_mb','sys_commit_pct','hung'}:
+                    raise ValueError('Doctor telemetry whitelist')
+            else:
+                part = 'tail' if row['type'] == 'exception' or row.get('reason') in terminal else 'head' if row['type'] == 'identity' or row.get('reason') in anchors else 'middle'
+                partition_bytes[part] += len(line)
+            if row.get('last_sequence', seq) < seq or row.get('last_sequence', seq) > manifest['last_sequence']:
+                raise ValueError('Collapsed sequence coverage')
+            rows.append(row)
+        tracks[name] = rows
+    if any(partition_bytes[part] > limit for part, limit in {'head':64*1024,'middle':320*1024,'tail':128*1024}.items()):
+        raise ValueError('Doctor partition overflow')
+    if integrity['budget_bytes_used'] != sum(partition_bytes.values()): raise ValueError('Doctor byte accounting mismatch')
+    has_gap = any(integrity[k] > 0 for k in ('tier1_evicted_middle','critical_events_lost','truncated_records','queue_dropped'))
+    if len(gaps) != int(has_gap): raise ValueError('Missing or repeated integrity gap')
+    if len(all_sequences) != manifest['summary']['records']: raise ValueError('Doctor retained record count')
+    summary = archive.read('summary.txt').decode('utf-8')
+    if '+08:00' not in summary or re.search(r'(?i)bearer\s+\S+|(?:password|token|ticket)\s*[:=]', summary): raise ValueError('Doctor summary privacy/timezone')
+    if 'crash-evidence.json' in names: clean(json.loads(archive.read('crash-evidence.json')))
+    events = [event_row(row) for row in tracks['events.jsonl'] if row['type'] in ('event','exception')]
+    return dict(schema_version=6, verified=True, session_id=integrity['client_session_id'], records=len(all_sequences),
+                integrity=integrity, partition_bytes=partition_bytes, telemetry_samples=len(tracks['telemetry.jsonl']),
+                support_summary=support_summary(manifest, events), **evidence_timeline(events, manifest['summary']['end_reason']))
+
+
 def analyze(path):
     suffix = path.suffix.lower()
     if suffix == '.log':
@@ -400,7 +478,11 @@ def analyze(path):
             raise ValueError('Archive bounds or duplicate entry')
         if any(n.startswith(('/', '\\')) or '\\' in n or ':' in n or '..' in n.split('/') for n in names):
             raise ValueError('Unsafe archive entry')
+        if archive.getinfo('manifest.json').file_size > 1024 * 1024:
+            raise ValueError('Manifest size exceeds limit')
         manifest = json.loads(archive.read('manifest.json'))
+        if manifest.get('schema_version') == 6:
+            return analyze_doctor(archive, entries, manifest)
         if manifest.get('contract_name') == CONTRACT_V1_NAME:
             if sum(e.file_size for e in entries) > CONTRACT_UNCOMPRESSED_LIMIT:
                 raise ValueError('Contract v1 bundle uncompressed size exceeds limit')

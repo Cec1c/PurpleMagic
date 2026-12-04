@@ -273,7 +273,7 @@ class LauncherController extends ChangeNotifier {
     autoUpdate = prefs['autoCheck'] != false;
     reducedEffects = prefs['reducedEffects'] == true;
     final diagnosticPrefs = prefs['diagnostics'] as Map<String, dynamic>? ?? {};
-    diagnosticsEnabled = diagnosticPrefs['enabled'] == true;
+    diagnosticsEnabled = diagnosticPrefs['enabled'] != false;
     diagnosticConsentVersion = diagnosticPrefs['consentVersion'] as int? ?? 0;
     diagnosticType = diagnosticPrefs['problemType'] as String? ?? 'auto';
     diagnostics = state['diagnostics'] as Map<String, dynamic>? ?? const {};

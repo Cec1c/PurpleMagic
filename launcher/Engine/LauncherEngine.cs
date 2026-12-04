@@ -52,7 +52,7 @@ public sealed class LauncherEngine : IDisposable
 #endif
         var file = Path.Combine(stateRoot, "preferences.json");
         if (File.Exists(file)) preferences = JsonSerializer.Deserialize(File.ReadAllBytes(file), WireJson.Default.Preferences) ?? new();
-        if (preferences.Diagnostics is { Enabled: true, HasConsent: false } legacy) {
+        if (preferences.Diagnostics is { Enabled: true, HasConsent: false, ConsentVersion: > 0 } legacy) {
             preferences = preferences with { Diagnostics = legacy with { Enabled = false } };
             SafeFiles.Atomic(file, JsonSerializer.SerializeToUtf8Bytes(preferences, WireJson.Default.Preferences));
         }
@@ -185,7 +185,7 @@ public sealed class LauncherEngine : IDisposable
         try
         {
             if (value.Diagnostics?.ProblemType is not (null or "auto" or "quests" or "interaction" or "connection" or "performance")) throw new InvalidDataException("诊断问题类型无效。");
-            if (value.Diagnostics is { Enabled: true, HasConsent: false }) throw new InvalidOperationException("请先阅读并同意异常栈与游戏操作采集说明。");
+            if (value.Diagnostics is { AttachCrashDebugger: true, HasConsent: false }) throw new InvalidOperationException("请先阅读并同意闪退抓栈说明。");
             if (value.Account.Length > 64 || value.ClientDirectory.Length > 1000) throw new InvalidDataException("设置内容过长。");
             var effectiveDirectory = value.ClientDirectory;
             ClientDirectoryResolution? resolution = null;

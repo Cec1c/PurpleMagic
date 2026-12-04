@@ -24,6 +24,10 @@ internal static class DiagnosticContextPolicy
             var valid = value is null || (Numbers.Contains(key) ? Regex.IsMatch(value, "^[0-9]{1,20}$") :
                 Booleans.Contains(key) ? value is "true" or "false" :
                 Identifiers.Contains(key) ? Regex.IsMatch(value, "^[A-Za-z0-9_./:-]{1,64}$") : value.Length <= 64 && !value.Any(char.IsControl));
+            valid = valid && field.Status is "current" or "last_known" or "unavailable" &&
+                field.Reason is not null && field.Reason.Length <= 64 && field.Reason.All(c => char.IsAsciiLetterOrDigit(c) || c == '_') &&
+                (value is null || !value.Any(char.IsControl)) &&
+                (field.Status == "unavailable") == (value is null);
             fields[key] = valid ? field : new(null, "unavailable", "invalid_value");
         }
         return context with { Fields = fields, UnknownFieldCount = unknown };

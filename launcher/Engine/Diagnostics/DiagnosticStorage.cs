@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 
@@ -34,253 +35,192 @@ internal sealed class DiagnosticRing(int capacity = 3 * 1024 * 1024)
 }
 
 internal sealed record DiagnosticSave(DiagnosticSummary Summary, DiagnosticLine[] Lines, string StartedUtc, string EndedUtc)
-{ internal TaskCompletionSource? Completion { get; init; } internal bool CriticalTail { get; init; } }
+{ internal TaskCompletionSource? Completion { get; init; } internal bool CriticalTail { get; init; } internal DiagnosticArchive? Archive { get; init; } }
 
 internal sealed record DiagnosticLogIndex(DiagnosticSummary Summary, string StartedUtc, string EndedUtc, long LastSequence, double LastTime, long Bytes, int SchemaVersion = 3);
 internal sealed record DiagnosticLogEnvelope(string Type, int SchemaVersion, string CollectorVersion, string ModuleVersion, DiagnosticLogIndex Log);
 
 internal sealed class DiagnosticStorage
 {
-    public const int MaxLog = 10 * 1024 * 1024;
-    private const int RollTrigger = MaxLog - 256 * 1024;
-    private const int RollTarget = 6 * 1024 * 1024;
+    public const int MaxLog = 512 * 1024 + 128 * 1024;
     private readonly string root;
     private readonly object gate = new();
-    public DiagnosticStorage(string directory) { root = Path.GetFullPath(directory); }
-    private void EnsureRoot() { SafeFiles.NoLinks(root); Directory.CreateDirectory(root); }
-    private string FileFor(string id, string extension = ".log")
+    internal DiagnosticStorage(string directory) { root = Path.GetFullPath(directory); }
+    private string FileFor(string id)
     {
         if (!Guid.TryParseExact(id, "N", out _)) throw new InvalidDataException("日志编号无效。");
-        var path = Path.Combine(root, id + extension); SafeFiles.NoLinks(path); return path;
+        var path = Path.Combine(root, id + ".zip"); SafeFiles.NoLinks(path); return path;
     }
-    private void RecoverPendingRoll(string id)
+    private void EnsureRoot() { SafeFiles.NoLinks(root); Directory.CreateDirectory(root); }
+    private static byte[] Json<T>(T value, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> type) =>
+        DiagnosticPrivacy.Json(JsonSerializer.SerializeToUtf8Bytes(value, type));
+    private static byte[] Lines(IEnumerable<DiagnosticRecord> rows)
     {
-        var logPath = FileFor(id);
-        var jsonPath = FileFor(id, ".json");
-        var logRoll = FileFor(id, ".log.roll");
-        var jsonRoll = FileFor(id, ".json.roll");
-        if (File.Exists(jsonRoll)) {
-            if (File.Exists(logRoll)) File.Move(logRoll, logPath, true);
-            File.Move(jsonRoll, jsonPath, true);
-        } else if (File.Exists(logRoll)) {
-            File.Delete(logRoll);
-        }
+        using var output = new MemoryStream();
+        foreach (var row in rows) { output.Write(Json(row, DiagnosticJson.Default.DiagnosticRecord)); output.WriteByte(10); }
+        return output.ToArray();
     }
-    public DiagnosticLogIndex? ReadIndex(string id)
+    internal static DiagnosticRecord[] Events(DiagnosticArchive archive) =>
+        archive.Head.Concat(archive.Middle).Concat(archive.Tail).OrderBy(x => x.Sequence).ToArray();
+    private static byte[] Gap(DiagnosticIntegrity? integrity)
+    {
+        if (integrity is null || integrity.Tier1EvictedMiddle + integrity.CriticalEventsLost + integrity.TruncatedRecords + integrity.QueueDropped == 0) return [];
+        return Encoding.UTF8.GetBytes($"{{\"type\":\"trace_gap\",\"tier1_evicted_middle\":{integrity.Tier1EvictedMiddle},\"critical_events_lost\":{integrity.CriticalEventsLost},\"truncated_records\":{integrity.TruncatedRecords},\"queue_dropped\":{integrity.QueueDropped}}}\n");
+    }
+    private static string Beijing(string utc) => DateTimeOffset.TryParse(utc, out var time) ? time.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd HH:mm:ss zzz") : "时间未知";
+    private static string Summary(DiagnosticArchive archive)
+    {
+        var summary = archive.Index.Summary; var integrity = summary.Integrity!;
+        var rows = Events(archive);
+        var result = new StringBuilder("PurpleMagic 诊断摘要\n");
+        result.AppendLine($"开始：{Beijing(archive.Index.StartedUtc)}\n结束／最近记录：{Beijing(archive.Index.EndedUtc)}");
+        result.AppendLine($"会话：{integrity.ClientSessionId}\n进程：{integrity.Pid?.ToString() ?? "尚未启动"}\n完整度：{integrity.CompletionStatus}");
+        result.AppendLine($"事件序号：{integrity.FirstEventSeq}–{integrity.LastEventSeq}；中段淘汰 {integrity.Tier1EvictedMiddle}，关键丢失 {integrity.CriticalEventsLost}，排队丢弃 {integrity.QueueDropped}，重复折叠 {integrity.DuplicateEventsCollapsed}，写盘失败 {integrity.DiskWriteFailures}");
+        result.AppendLine("角色名用于私下支持排查，请仅将此包交给管理员。");
+        var name = summary.Context?.Fields.GetValueOrDefault("character_name")?.Value;
+        if (name is not null) result.AppendLine("角色：" + name);
+        foreach (var row in rows.Where(DiagnosticJournal.IsTerminal).TakeLast(8))
+            result.AppendLine($"{Beijing(row.Utc)} · {row.Reason} · 退出码 {row.Fields.GetValueOrDefault("exit_code")?.Value?.ToString() ?? "—"}");
+        return DiagnosticPrivacy.Text(result.ToString());
+    }
+    private static byte[] Package(DiagnosticArchive archive)
+    {
+        var gap = Gap(archive.Index.Summary.Integrity);
+        var events = Lines(Events(archive)); var telemetry = Lines(archive.Telemetry);
+        if (events.Length + gap.Length > 512 * 1024 || telemetry.Length > 128 * 1024) throw new InvalidDataException("日志预算超限。");
+        using var output = new MemoryStream();
+        using (var zip = new ZipArchive(output, ZipArchiveMode.Create, true)) {
+            void Entry(string name, byte[] bytes) { using var stream = zip.CreateEntry(name, CompressionLevel.Fastest).Open(); stream.Write(bytes); }
+            Entry("summary.txt", Encoding.UTF8.GetBytes(Summary(archive)));
+            Entry("manifest.json", Json(archive.Index, DiagnosticJson.Default.DiagnosticLogIndex));
+            Entry("integrity.json", Json(archive.Index.Summary.Integrity!, DiagnosticJson.Default.DiagnosticIntegrity));
+            Entry("events.jsonl", [.. gap, .. events]); Entry("telemetry.jsonl", telemetry);
+            var crash = archive.Tail.Where(x => x.Reason == "native_exception").ToArray();
+            if (crash.Length > 0) Entry("crash-evidence.json", Json(crash, DiagnosticJson.Default.DiagnosticRecordArray));
+        }
+        return output.ToArray();
+    }
+    internal DiagnosticArchive? ReadArchive(string id)
     {
         lock (gate) {
-            RecoverPendingRoll(id);
-            var path = FileFor(id, ".json");
-            if (!File.Exists(path)) return null;
-            if (new FileInfo(path).Length > 65536) throw new InvalidDataException("日志索引无效。");
-            var index = JsonSerializer.Deserialize(File.ReadAllBytes(path), DiagnosticJson.Default.DiagnosticLogIndex);
-            if (index is null || index.Summary.SessionId != id) throw new InvalidDataException("日志索引无效。");
-            return index;
+            var path = FileFor(id); if (!File.Exists(path)) return null;
+            if (new FileInfo(path).Length > 2 * 1024 * 1024) throw new InvalidDataException("诊断包大小无效。");
+            using var file = File.OpenRead(path); using var zip = new ZipArchive(file, ZipArchiveMode.Read);
+            if (zip.Entries.Select(x => x.FullName).Distinct().Count() != zip.Entries.Count ||
+                zip.Entries.Any(x => x.FullName is not ("summary.txt" or "manifest.json" or "integrity.json" or "events.jsonl" or "telemetry.jsonl" or "crash-evidence.json")))
+                throw new InvalidDataException("诊断包文件清单无效。");
+            byte[] Read(string name, int limit) {
+                var entry = zip.GetEntry(name) ?? throw new InvalidDataException("诊断包不完整。");
+                if (entry.Length > limit) throw new InvalidDataException("诊断包条目超限。");
+                using var source = entry.Open(); using var target = new MemoryStream();
+                var buffer = new byte[8192]; int count;
+                while ((count = source.Read(buffer, 0, Math.Min(buffer.Length, limit + 1 - (int)target.Length))) > 0) {
+                    target.Write(buffer, 0, count);
+                    if (target.Length > limit) throw new InvalidDataException("诊断包条目超限。");
+                }
+                return target.ToArray();
+            }
+            var metadata = Read("manifest.json", 64 * 1024);
+            using (var parsed = JsonDocument.Parse(metadata)) DiagnosticContextPolicy.CheckJson(parsed.RootElement);
+            var index = JsonSerializer.Deserialize(metadata, DiagnosticJson.Default.DiagnosticLogIndex)!;
+            if (index.SchemaVersion != 6 || index.Summary.SessionId != id || index.Summary.Integrity is null) throw new InvalidDataException("诊断包会话或版本无效。");
+            var integrityBytes = Read("integrity.json", 8192);
+            using (var parsed = JsonDocument.Parse(integrityBytes)) DiagnosticContextPolicy.CheckJson(parsed.RootElement);
+            if (JsonSerializer.Deserialize(integrityBytes, DiagnosticJson.Default.DiagnosticIntegrity) != index.Summary.Integrity) throw new InvalidDataException("完整性元数据不一致。");
+            if (index.Summary.Context is { } context) index = index with { Summary = index.Summary with { Context = DiagnosticContextPolicy.Project(context) } };
+            _ = Read("summary.txt", 16384);
+            if (zip.GetEntry("crash-evidence.json") is not null) {
+                using var parsed = JsonDocument.Parse(Read("crash-evidence.json", 129 * 1024));
+                DiagnosticContextPolicy.CheckJson(parsed.RootElement);
+            }
+            DiagnosticRecord[] Rows(string name, int limit) {
+                var bytes = Read(name, limit);
+                if (bytes.Length > 0 && bytes[^1] != 10) throw new InvalidDataException("日志行不完整。");
+                var rows = new List<DiagnosticRecord>(); long sequence = 0;
+                foreach (var line in Encoding.UTF8.GetString(bytes).Split('\n', StringSplitOptions.RemoveEmptyEntries)) {
+                    using var parsed = JsonDocument.Parse(line); DiagnosticContextPolicy.CheckJson(parsed.RootElement);
+                    if (parsed.RootElement.TryGetProperty("type", out var kind) && kind.GetString() == "trace_gap") continue;
+                    var row = JsonSerializer.Deserialize(line, DiagnosticJson.Default.DiagnosticRecord)!;
+                    if (row.SessionId != id || row.Sequence <= sequence || row.Sequence > index.LastSequence || row.RecordVersion != 4) throw new InvalidDataException("日志序号或会话无效。");
+                    sequence = row.Sequence; rows.Add(DiagnosticPrivacy.Record(row));
+                }
+                return rows.ToArray();
+            }
+            var events = Rows("events.jsonl", 512 * 1024); var performance = Rows("telemetry.jsonl", 128 * 1024);
+            var integrity = index.Summary.Integrity;
+            var all = events.Concat(performance).OrderBy(x => x.Sequence).ToArray();
+            if (integrity.ClientSessionId != id || integrity.LaunchInstanceId != id || integrity.LastEventSeq != index.LastSequence ||
+                all.Select(x => x.Sequence).Distinct().Count() != all.Length || all.Length != index.Summary.Records ||
+                all.Any(x => x.LastSequence is { } last && (last < x.Sequence || last > index.LastSequence)) ||
+                performance.Any(x => x.Type != "performance" || x.Fields.Keys.Any(k => k is not ("cpu_pct" or "ws_mb" or "private_mb" or "vm_mb" or "sys_commit_pct" or "hung"))))
+                throw new InvalidDataException("日志完整性或采样字段无效。");
+            var archive = new DiagnosticArchive(index, events.Where(DiagnosticJournal.IsAnchor).ToArray(),
+                events.Where(x => !DiagnosticJournal.IsAnchor(x) && !DiagnosticJournal.IsTerminal(x)).ToArray(), events.Where(DiagnosticJournal.IsTerminal).ToArray(), performance);
+            if (archive.Head.Sum(DiagnosticJournal.Cost) > DiagnosticJournal.HeadLimit || archive.Middle.Sum(DiagnosticJournal.Cost) > DiagnosticJournal.MiddleLimit || archive.Tail.Sum(DiagnosticJournal.Cost) > DiagnosticJournal.TailLimit)
+                throw new InvalidDataException("日志分区预算无效。");
+            return archive;
         }
     }
+    internal DiagnosticLogIndex? ReadIndex(string id) => ReadArchive(id)?.Index;
     private DiagnosticLogIndex[] Indexes()
     {
-        EnsureRoot(); var rows = new List<DiagnosticLogIndex>();
-        foreach (var path in Directory.EnumerateFiles(root, "*.json")) {
-            var id = Path.GetFileNameWithoutExtension(path);
-            if (!Guid.TryParseExact(id, "N", out _)) continue;
-            try { var item = ReadIndex(id); if (item is not null && File.Exists(FileFor(id))) rows.Add(item); }
+        EnsureRoot(); var indexes = new List<DiagnosticLogIndex>();
+        foreach (var file in Directory.EnumerateFiles(root, "*.zip")) {
+            var id = Path.GetFileNameWithoutExtension(file); if (!Guid.TryParseExact(id, "N", out _)) continue;
+            try { if (ReadIndex(id) is { } index) indexes.Add(index); }
             catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { }
         }
-        return [.. rows.OrderByDescending(r => r.StartedUtc).ThenByDescending(r => r.Summary.SessionId)];
+        return indexes.OrderByDescending(x => x.StartedUtc).ThenByDescending(x => x.Summary.SessionId).ToArray();
     }
-    internal void Cleanup()
+    internal void Cleanup() { lock (gate) foreach (var old in Indexes().Skip(5)) File.Delete(FileFor(old.Summary.SessionId)); }
+    internal DiagnosticClip[] List()
     {
-        lock (gate) foreach (var row in Indexes().Skip(5)) {
-            var sid = row.Summary.SessionId;
-            File.Delete(FileFor(sid)); File.Delete(FileFor(sid, ".json"));
-            File.Delete(FileFor(sid, ".log.roll")); File.Delete(FileFor(sid, ".json.roll"));
-        }
+        lock (gate) { Cleanup(); return Indexes().Select(x => new DiagnosticClip(x.Summary.SessionId, x.Summary.SessionId, x.StartedUtc, x.EndedUtc, x.Summary.EndReason, new FileInfo(FileFor(x.Summary.SessionId)).Length, x.Summary.Categories)).ToArray(); }
     }
-    public DiagnosticClip[] List()
+    internal void Save(DiagnosticSave job)
     {
         lock (gate) {
+            EnsureRoot(); var id = job.Summary.SessionId; var previous = ReadArchive(id);
+            var existing = previous is null ? Indexes() : [];
+            if (previous is null && existing.Length >= 5 && string.CompareOrdinal(job.StartedUtc, existing[4].StartedUtc) < 0) return;
+            var archive = job.Archive;
+            if (archive is not null && previous is not null && (archive.Index.LastSequence < previous.Index.LastSequence ||
+                archive.Index.LastSequence == previous.Index.LastSequence && string.CompareOrdinal(archive.Index.EndedUtc, previous.Index.EndedUtc) < 0)) return;
+            if (archive is null) {
+                var journal = new DiagnosticJournal(); if (previous is not null) journal.Restore(previous);
+                var sequence = previous?.Index.LastSequence ?? 0; var time = previous?.Index.LastTime ?? 0;
+                foreach (var line in job.Lines) {
+                    var record = JsonSerializer.Deserialize(line.Bytes, DiagnosticJson.Default.DiagnosticRecord)!;
+                    if (record.SessionId != id) throw new InvalidDataException("日志会话不匹配。");
+                    if (record.Sequence <= sequence) continue;
+                    journal.Add(record); sequence = record.Sequence; time = record.MonotonicMs;
+                }
+                var summary = job.Summary;
+                if (summary.Context is { } context) summary = summary with { Context = DiagnosticContextPolicy.Project(context) };
+                var integrity = summary.Integrity ?? new(id, id, null, null, sequence == 0 ? 0 : 1, sequence, job.StartedUtc, job.EndedUtc);
+                integrity = integrity with { LastEventSeq = sequence, CoverageEndedUtc = job.EndedUtc, Tier1EvictedMiddle = journal.EvictedMiddle, CriticalEventsLost = journal.CriticalLost,
+                    DuplicateEventsCollapsed = journal.Collapsed, TruncatedRecords = journal.Truncated, BudgetBytesUsed = journal.EventBytes,
+                    CompletionStatus = journal.EvictedMiddle + journal.CriticalLost + journal.Truncated > 0 ? "degraded_overflow" : job.Summary.EndReason == "recording" ? "incomplete_active" : "complete" };
+                archive = journal.Snapshot(new(summary with { Integrity = integrity }, job.StartedUtc, job.EndedUtc, sequence, time, journal.EventBytes + journal.PerformanceBytes, 6));
+            }
+            var retainedBytes = Events(archive).Sum(DiagnosticJournal.Cost) + Gap(archive.Index.Summary.Integrity).Length;
+            var index = archive.Index with { Summary = archive.Index.Summary with { Records = archive.Head.Length + archive.Middle.Length + archive.Tail.Length + archive.Telemetry.Length,
+                Integrity = archive.Index.Summary.Integrity! with { BudgetBytesUsed = retainedBytes } } };
+            archive = archive with { Index = index };
+            SafeFiles.Atomic(FileFor(id), Package(archive), job.Summary.EndReason != "recording");
             Cleanup();
-            return [.. Indexes().Take(5).Select(r => new DiagnosticClip(r.Summary.SessionId, r.Summary.SessionId, r.StartedUtc, r.EndedUtc,
-                r.Summary.EndReason, new FileInfo(FileFor(r.Summary.SessionId)).Length, r.Summary.Categories))];
         }
     }
-    private static byte[] Envelope(string type, DiagnosticLogIndex index)
-    {
-        if (index.Summary.Context is { } context) index = index with { Summary = index.Summary with { Context = DiagnosticContextPolicy.Project(context) } };
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(new DiagnosticLogEnvelope(type, index.SchemaVersion, LauncherEngine.VersionText, "generic-1", index), DiagnosticJson.Default.DiagnosticLogEnvelope);
-        using var parsed = JsonDocument.Parse(bytes);
-        DiagnosticContextPolicy.CheckJson(parsed.RootElement);
-        return [.. bytes, 10];
-    }
-    public void Save(DiagnosticSave job)
+    internal DiagnosticExport Export(string id, string target)
     {
         lock (gate) {
-            if (job.Summary.Context is { } context) job = job with { Summary = job.Summary with { Context = DiagnosticContextPolicy.Project(context) } };
-            EnsureRoot(); var id = job.Summary.SessionId; var previous = ReadIndex(id);
-            if (previous is not null && previous.SchemaVersion != 5) throw new InvalidDataException("旧格式日志已封存，请使用新日志编号。");
-            var rows = previous is null ? Indexes() : [];
-            // A still-running old instance must not displace a newer launch.
-            if (previous is null && rows.Length >= 5 && string.CompareOrdinal(job.StartedUtc, rows[4].StartedUtc) < 0) return;
-            var index = previous ?? new(job.Summary, job.StartedUtc, job.EndedUtc, 0, 0, 0, 5);
-            var path = FileFor(id);
-            var flushToDisk = job.CriticalTail || job.Summary.EndReason != "recording";
-            var truncated = index.Summary.Truncated; var records = previous is null ? 0 : index.Summary.Records;
-            var needRoll = false;
-            var pending = new List<(byte[] Bytes, long Sequence, double MonotonicMs)>(job.Lines.Length);
-            long pendingBytes = 0;
-            var lastSeq = index.LastSequence;
-            foreach (var line in job.Lines) {
-                var record = JsonSerializer.Deserialize(line.Bytes, DiagnosticJson.Default.DiagnosticRecord) ?? throw new InvalidDataException("日志记录无效。");
-                if (record.SessionId != id) throw new InvalidDataException("日志会话不匹配。");
-                if (record.RecordVersion != 4) throw new InvalidDataException("日志记录版本不匹配。");
-                if (record.Sequence <= lastSeq) continue;
-                if (record.Context is { } recordContext) record = record with { Context = DiagnosticContextPolicy.Project(recordContext) };
-                var safeBytes = JsonSerializer.SerializeToUtf8Bytes(record, DiagnosticJson.Default.DiagnosticRecord);
-                using var checkedRecord = JsonDocument.Parse(safeBytes);
-                DiagnosticContextPolicy.CheckJson(checkedRecord.RootElement);
-                lastSeq = record.Sequence;
-                pending.Add(([.. safeBytes, 10], record.Sequence, record.MonotonicMs));
-                pendingBytes += safeBytes.Length + 1;
-            }
-            var estimatedSize = (index.Bytes == 0 ? Envelope("log_header", index).Length : index.Bytes) + pendingBytes;
-            if (estimatedSize > RollTrigger) needRoll = true;
-            if (!needRoll) {
-                using var file = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
-                // Roll back a failed append to the last durable index. No partial JSON line survives.
-                if (file.Length < index.Bytes) throw new InvalidDataException("日志文件长度不匹配。");
-                file.SetLength(index.Bytes); file.Position = index.Bytes;
-                if (index.Bytes == 0) file.Write(Envelope("log_header", index));
-                foreach (var item in pending) {
-                    file.Write(item.Bytes); records++;
-                    index = index with { LastSequence = item.Sequence, LastTime = item.MonotonicMs };
-                }
-                if (flushToDisk) file.Flush(true);
-                index = index with { Summary = job.Summary with { Records = records, Truncated = truncated || job.Summary.Truncated }, EndedUtc = job.EndedUtc, Bytes = file.Length };
-            } else {
-                // Tail-rolling compaction: keep log_header + newest ~6 MiB tail lines so late disconnects/crashes are never lost.
-                var existing = new List<byte[]>();
-                byte[]? header = null;
-                if (index.Bytes > 0 && File.Exists(path)) {
-                    using var source = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-                    if (source.Length < index.Bytes) throw new InvalidDataException("日志文件长度不匹配。");
-                    var raw = new byte[index.Bytes];
-                    source.ReadExactly(raw, 0, raw.Length);
-                    var start = 0;
-                    for (var i = 0; i < raw.Length; i++) {
-                        if (raw[i] != 10) continue;
-                        var slice = raw.AsSpan(start, i - start + 1).ToArray();
-                        start = i + 1;
-                        if (header is null) header = slice;
-                        else existing.Add(slice);
-                    }
-                }
-                header ??= Envelope("log_header", index);
-                var combined = new List<byte[]>(existing.Count + pending.Count);
-                combined.AddRange(existing);
-                foreach (var item in pending) {
-                    combined.Add(item.Bytes); records++;
-                    index = index with { LastSequence = item.Sequence, LastTime = item.MonotonicMs };
-                }
-                var maxTailBytes = Math.Max(0, RollTarget - header.Length);
-                var keepFrom = combined.Count;
-                long keptBytes = 0;
-                for (var i = combined.Count - 1; i >= 0; i--) {
-                    var len = combined[i].Length;
-                    if (keptBytes + len > maxTailBytes && keepFrom < combined.Count) break;
-                    keptBytes += len;
-                    keepFrom = i;
-                }
-                if (keepFrom > 0) truncated = true;
-                // Ensure the rolled file always fits strictly below MaxLog even if a single batch was huge.
-                var hardTailBudget = Math.Max(0, MaxLog - 32768 - header.Length);
-                while (keepFrom < combined.Count - 1 && keptBytes > hardTailBudget) {
-                    keptBytes -= combined[keepFrom].Length;
-                    keepFrom++;
-                    truncated = true;
-                }
-                using var ms = new MemoryStream(header.Length + (int)Math.Min(keptBytes, MaxLog));
-                ms.Write(header);
-                for (var i = keepFrom; i < combined.Count; i++) ms.Write(combined[i]);
-                var rolled = ms.ToArray();
-                index = index with { Summary = job.Summary with { Records = records, Truncated = truncated || job.Summary.Truncated }, EndedUtc = job.EndedUtc, Bytes = rolled.Length };
-                // Two-phase paired roll commit: stage both .log.roll and .json.roll before replacing live files;
-                // if interrupted before .json.roll exists, RecoverPendingRoll discards .log.roll leaving old pair intact;
-                // if interrupted after .json.roll exists, RecoverPendingRoll completes both moves cleanly.
-                var logRoll = FileFor(id, ".log.roll");
-                var jsonRoll = FileFor(id, ".json.roll");
-                SafeFiles.Atomic(logRoll, rolled, flushToDisk);
-                SafeFiles.Atomic(jsonRoll, JsonSerializer.SerializeToUtf8Bytes(index, DiagnosticJson.Default.DiagnosticLogIndex), flushToDisk);
-                File.Move(logRoll, path, true);
-                File.Move(jsonRoll, FileFor(id, ".json"), true);
-            }
-            if (!needRoll)
-                SafeFiles.Atomic(FileFor(id, ".json"), JsonSerializer.SerializeToUtf8Bytes(index, DiagnosticJson.Default.DiagnosticLogIndex), flushToDisk);
-            if (previous is null) Cleanup();
-        }
-    }
-    internal byte[]? ReadCompleteLogBytes(string sessionId)
-    {
-        lock (gate) {
-            if (!Guid.TryParseExact(sessionId, "N", out _)) return null;
-            var index = ReadIndex(sessionId);
-            if (index is null) return null;
-            var filePath = FileFor(sessionId);
-            if (!File.Exists(filePath)) return null;
-            using var source = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
-            if (source.Length < index.Bytes || source.Length > MaxLog || index.Bytes > MaxLog) return null;
-            using var dest = new MemoryStream((int)index.Bytes + 2048);
-            using var reader = new StreamReader(source, new UTF8Encoding(false, true), false, 65536, true);
-            long bytes = 0;
-            while (reader.ReadLine() is { } line) {
-                var raw = Encoding.UTF8.GetBytes(line + "\n");
-                if (bytes + raw.Length > index.Bytes) break;
-                using var parsed = JsonDocument.Parse(line);
-                DiagnosticContextPolicy.CheckJson(parsed.RootElement);
-                dest.Write(raw, 0, raw.Length); bytes += raw.Length;
-                if (bytes == index.Bytes) break;
-            }
-            if (bytes != index.Bytes) return null;
-            var summary = Envelope("log_summary", index);
-            dest.Write(summary, 0, summary.Length);
-            return dest.ToArray();
-        }
-    }
-    public DiagnosticExport Export(string sessionId, string target)
-    {
-        lock (gate) {
-            var index = ReadIndex(sessionId) ?? throw new InvalidDataException("这份日志已清理，请选择最近的日志。");
-            target = Path.GetFullPath(target);
-            if (!Path.GetExtension(target).Equals(".log", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("请保存为 .log 文件。");
-            SafeFiles.NoLinks(target);
-            var parent = Path.GetDirectoryName(target)!;
+            var archive = ReadArchive(id) ?? throw new InvalidDataException("这份日志已清理，请选择最近的日志。");
+            target = Path.GetFullPath(target); SafeFiles.NoLinks(target);
+            if (!Path.GetExtension(target).Equals(".zip", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("请保存为 .zip 文件。");
             var relative = Path.GetRelativePath(root, target);
-            if (!Directory.Exists(parent) || !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) && !Path.IsPathRooted(relative))
-                throw new InvalidDataException("请选择日志存储区以外的保存位置。");
-            var temporary = Path.Combine(parent, ".purplemagic-" + Guid.NewGuid().ToString("N") + ".writing");
-            try {
-                using (var source = new FileStream(FileFor(sessionId), FileMode.Open, FileAccess.Read, FileShare.Read))
-                using (var dest = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
-                    if (source.Length < index.Bytes || source.Length > MaxLog || index.Bytes > MaxLog) throw new InvalidDataException("日志文件长度不匹配。");
-                    // Validate complete UTF-8 JSON lines before replacing a Save As destination.
-                    using var reader = new StreamReader(source, new UTF8Encoding(false, true), false, 65536, true);
-                    long bytes = 0;
-                    while (reader.ReadLine() is { } line) {
-                        var raw = Encoding.UTF8.GetBytes(line + "\n");
-                        if (bytes + raw.Length > index.Bytes) break;
-                        using var parsed = JsonDocument.Parse(line);
-                        DiagnosticContextPolicy.CheckJson(parsed.RootElement);
-                        dest.Write(raw); bytes += raw.Length;
-                        if (bytes == index.Bytes) break;
-                    }
-                    if (bytes != index.Bytes) throw new InvalidDataException("日志记录不完整。");
-                    dest.Write(Envelope("log_summary", index)); dest.Flush(true);
-                }
-                using var input = File.OpenRead(temporary);
-                var bytesWritten = input.Length; var hash = Convert.ToHexString(SHA256.HashData(input)).ToLowerInvariant(); input.Close();
-                SafeFiles.NoLinks(target); File.Move(temporary, target, true);
-                return new(target, bytesWritten, hash, 1);
-            } finally { if (File.Exists(temporary)) File.Delete(temporary); }
+            if (!Directory.Exists(Path.GetDirectoryName(target)) || !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) && !Path.IsPathRooted(relative)) throw new InvalidDataException("请选择日志存储区以外的保存位置。");
+            var bytes = Package(archive); SafeFiles.Atomic(target, bytes);
+            return new(target, bytes.Length, Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(), 1);
         }
     }
 }

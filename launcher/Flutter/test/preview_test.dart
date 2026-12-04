@@ -210,10 +210,23 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('basic diagnostics default on without extended consent', (tester) async {
+    final fake = FakeCore();
+    (fake.state['preferences'] as Map).remove('diagnostics');
+    final model = LauncherController(client: fake);
+    await start(tester, controller: model);
+    expect(model.diagnosticsEnabled, isTrue);
+    expect(model.diagnosticConsentVersion, 0);
+    await model.save(effects: true);
+    expect((fake.state['preferences'] as Map)['diagnostics']['enabled'], isTrue);
+    expect((fake.state['preferences'] as Map)['diagnostics']['consentVersion'], 0);
+  });
+
   testWidgets('diagnostic preference persists through other settings', (
     tester,
   ) async {
     final fake = FakeCore();
+    (fake.state['preferences'] as Map)['diagnostics'] = {'enabled': false, 'consentVersion': 0};
     final model = LauncherController(client: fake);
     await start(tester, controller: model, size: const Size(1000, 620));
     await tester.tap(find.byKey(const Key('settings')));
@@ -279,7 +292,7 @@ void main() {
   });
 
   testWidgets(
-    'diagnostic launch rows export directly as log with cancel and failure',
+    'diagnostic launch rows export directly as ZIP with cancel and failure',
     (tester) async {
       final fake = FakeCore();
       (fake.state['preferences'] as Map)['diagnostics'] = {
@@ -330,7 +343,7 @@ void main() {
           },
         ],
       };
-      mockDirectoryPicker(r'C:\Fixture\Exports\玩家日志.log');
+      mockDirectoryPicker(r'C:\Fixture\Exports\玩家日志.zip');
       final model = LauncherController(client: fake);
       await start(tester, controller: model);
       await tester.tap(find.byKey(const Key('diagnostics-active')));
@@ -342,7 +355,7 @@ void main() {
       await tester.tap(find.byKey(const Key('export-clip-a')));
       await tester.pumpAndSettle();
       expect(fake.diagnosticArguments?['sessionId'], 'session-a');
-      expect(fake.diagnosticArguments?['path'], r'C:\Fixture\Exports\玩家日志.log');
+      expect(fake.diagnosticArguments?['path'], r'C:\Fixture\Exports\玩家日志.zip');
       expect(fake.diagnosticArguments?.containsKey('incidentIds'), isFalse);
       expect(find.textContaining('已保存：'), findsOneWidget);
       expect(model.busy, isFalse);
@@ -357,7 +370,7 @@ void main() {
         fake.calls.where((m) => m == 'diagnosticExport').length,
         beforeCancel,
       );
-      mockDirectoryPicker(r'C:\Fixture\Exports\other.log');
+      mockDirectoryPicker(r'C:\Fixture\Exports\other.zip');
       fake.diagnosticFailure = true;
       await tester.tap(find.byKey(const Key('export-clip-b')));
       await tester.pumpAndSettle();

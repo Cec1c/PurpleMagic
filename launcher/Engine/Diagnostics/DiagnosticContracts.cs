@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace Dnf90.Launcher.Diagnostics;
 
-public sealed record DiagnosticOptions(bool Enabled = false, string ProblemType = "auto", int ConsentVersion = 0, bool AttachCrashDebugger = false)
+public sealed record DiagnosticOptions(bool Enabled = true, string ProblemType = "auto", int ConsentVersion = 0, bool AttachCrashDebugger = false)
 {
     public const int CurrentConsent = 3;
     public bool HasConsent => ConsentVersion == CurrentConsent;
@@ -15,7 +15,12 @@ internal sealed record ProcessIdentity(int Pid, long Created, int WindowsSession
 internal sealed record DiagnosticField(double? Value, string Status = "ok", string? Reason = null);
 internal sealed record DiagnosticRecord(long Sequence, string Utc, double MonotonicMs, string Type, string Module, string SessionId,
     double ReadMs, string Quality, Dictionary<string, DiagnosticField> Fields, string? Reason = null, long? BaseSequence = null, DiagnosticEvidence? Evidence = null, int RecordVersion = 4,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DiagnosticContext? Context = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DiagnosticContext? Context = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SocketTransition? Socket = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] long CollapsedCount = 0,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FirstUtc = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LastUtc = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? LastSequence = null);
 internal sealed record DiagnosticStackFrame(string Module, string Offset, string? Method = null, string? Address = null, string? ModuleId = null);
 internal sealed record DiagnosticException(string Kind, int HResult, int? NativeCode, DiagnosticStackFrame[] Stack);
 internal sealed record DiagnosticEvidence(string Kind, DiagnosticException[]? Exceptions = null, DiagnosticStackFrame[]? Stack = null,
@@ -53,10 +58,12 @@ internal sealed record DiagnosticSummary(string SessionId, string IncidentId, st
 [JsonSerializable(typeof(DiagnosticLogIndex))]
 [JsonSerializable(typeof(DiagnosticLogEnvelope))]
 [JsonSerializable(typeof(DiagnosticRecord))]
+[JsonSerializable(typeof(DiagnosticRecord[]))]
 [JsonSerializable(typeof(ObserverMessage))]
 [JsonSerializable(typeof(ObserverTarget))]
 [JsonSerializable(typeof(DiagnosticSummary))]
 [JsonSerializable(typeof(DiagnosticIntegrity))]
+[JsonSerializable(typeof(DiagnosticArchive))]
 [JsonSerializable(typeof(ProcessIdentity[]))]
 [JsonSerializable(typeof(DiagnosticClip[]))]
 internal partial class DiagnosticJson : JsonSerializerContext { }

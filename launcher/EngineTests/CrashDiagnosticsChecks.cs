@@ -19,20 +19,23 @@ internal static class CrashDiagnosticsChecks
         File.WriteAllBytes(Path.Combine(path, "preferences.json"), JsonSerializer.SerializeToUtf8Bytes(prefs, WireJson.Default.Preferences));
         using var engine = new LauncherEngine(profile, path);
         check(engine.State.Preferences.Diagnostics?.Enabled == false, "old enabled preference is migrated off before collection expands");
-        var refused = false; try { await engine.SavePreferences(prefs); } catch (InvalidOperationException) { refused = true; }
-        check(refused, "host refuses enable request without consent revision");
+        var refused = false; try { await engine.SavePreferences(prefs with { Diagnostics = new(true, AttachCrashDebugger: true) }); } catch (InvalidOperationException) { refused = true; }
+        check(refused, "host refuses deep capture without consent revision");
         refused = false; try { await engine.ElevateDiagnostics("unrelated-session"); } catch (InvalidOperationException) { refused = true; }
         check(refused, "elevation endpoint rejects unrelated session without invoking UAC");
         await engine.SavePreferences(prefs with { Diagnostics = new(true, ConsentVersion: DiagnosticOptions.CurrentConsent) });
         var saved = JsonSerializer.Deserialize(File.ReadAllBytes(Path.Combine(path, "preferences.json")), WireJson.Default.Preferences)!;
         check(saved.Diagnostics is { Enabled: true, HasConsent: true }, "explicit diagnostic consent persists through core RPC contract");
+        await engine.SavePreferences(prefs with { Diagnostics = new() });
+        using var basicReopened = new LauncherEngine(profile, path);
+        check(basicReopened.State.Preferences.Diagnostics is { Enabled: true, HasConsent: false, AttachCrashDebugger: false }, "basic logging without extended consent survives core restart");
     }
     internal static async Task Run(string temp, Action<bool, string> check)
     {
         EvidenceContracts(check);
         using (var service = new DiagnosticService(Path.Combine(temp, "no-consent"))) {
-            service.Configure(new(true), "", "", 0); service.Failure("update_error", new IOException("SECRET_TOKEN"));
-            await Task.Delay(400); check(!service.Status.Enabled && service.Status.Clips.Length == 0, "legacy enabled preference cannot collect without new consent");
+            service.Configure(new(), "", "", 0);
+            await Task.Delay(400); check(service.Status.Enabled && !new DiagnosticOptions().AttachCrashDebugger, "lightweight logs default on while deep capture stays off");
         }
         var root = Path.Combine(temp, "failure-details");
         using (var service = new DiagnosticService(root)) {
@@ -41,8 +44,8 @@ internal static class CrashDiagnosticsChecks
             catch (Exception e) { service.Failure("update_error", e); }
             var until = Stopwatch.StartNew(); while (service.Status.Clips.Length == 0 && until.ElapsedMilliseconds < 5000) await Task.Delay(50);
             check(service.Status.Clips.Length == 1, "update failure before login creates exportable log");
-            var export = await service.Export(service.Status.Clips.Single().SessionId, Path.Combine(temp, "failure.log"));
-            var text = File.ReadAllText(export.Path);
+            var export = await service.Export(service.Status.Clips.Single().SessionId, Path.Combine(temp, "failure.zip"));
+            var text = DiagnosticChecks.Text(export.Path);
             check(text.Contains("managed_exception") && text.Contains("socket") && text.Contains("10061") && text.Contains("CrashDiagnosticsChecks"), "managed error chain and real method stack captured");
             check(!text.Contains("SECRET_TOKEN") && !text.Contains("C:/Private/Player"), "exception messages and paths excluded from export");
         }

@@ -24,7 +24,7 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
         context: context,
         barrierDismissible: false,
         builder: (context) => AlertDialog(
-          title: const Text('开启增强诊断日志'),
+          title: const Text('开启诊断日志'),
           content: const SingleChildScrollView(
             child: Text(
               '记录启动、断线、退出和性能状态，以及服务器提供的角色名、频道、副本和连接事件。\n\n'
@@ -85,8 +85,8 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
           .first
           .replaceAll(':', '-');
       final path = await const MethodChannel('dnf90.preview/window')
-          .invokeMethod<String>('saveDiagnosticLog', {
-            'fileName': 'PurpleMagic-$stamp.log',
+          .invokeMethod<String>('saveDiagnosticBundle', {
+            'fileName': 'PurpleMagic-Doctor-$stamp.zip',
           });
       if (path == null || path.isEmpty || !mounted) return;
       final reply = await widget.model.diagnosticAction('diagnosticExport', {
@@ -131,7 +131,7 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
               Row(
                 children: [
                   const Expanded(
-                    child: Text('增强诊断日志', style: TextStyle(fontSize: 20)),
+                    child: Text('错误诊断与日志', style: TextStyle(fontSize: 20)),
                   ),
                   IconButton(
                     tooltip: '关闭诊断面板',
@@ -192,7 +192,7 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
     SwitchListTile(
       key: const Key('diagnostics-toggle'),
       contentPadding: EdgeInsets.zero,
-      title: const Text('开启增强诊断'),
+      title: const Text('轻量后台日志'),
       subtitle: const Text(
         '按每次游戏启动记录，保留最近 5 次。',
         style: TextStyle(fontSize: 12),
@@ -231,24 +231,28 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
     const Divider(height: 20),
     for (final instance
         in (status['instances'] as List? ?? []).cast<Map<String, dynamic>>())
-      if (instance['crashStatus'] == 'access_denied' ||
+      if (instance['crashStatus'] == 'disabled' ||
+          instance['crashStatus'] == 'access_denied' ||
           instance['crashStatus'] == 'elevation_cancelled')
         ListTile(
           contentPadding: EdgeInsets.zero,
-          title: const Text(
-            '异常栈采集需要额外权限',
+          title: Text(
+            instance['crashStatus'] == 'disabled' ? '闪退深度抓栈（默认关闭）' : '异常栈采集需要额外权限',
             style: TextStyle(fontSize: 13),
           ),
           subtitle: const Text(
-            '确认 Windows UAC 后，为本次游戏采集异常栈。',
+            '读取异常寄存器与调用栈，开启时由 Windows 请求管理员授权。',
             style: TextStyle(fontSize: 12),
           ),
           trailing: TextButton(
             onPressed: busy
                 ? null
-                : () => model.diagnosticAction('diagnosticElevate', {
-                    'sessionId': instance['id'],
-                  }),
+                : () async {
+                    if (model.diagnosticConsentVersion != 3) await toggle(true);
+                    if (model.diagnosticConsentVersion == 3) {
+                      await model.diagnosticAction('diagnosticElevate', {'sessionId': instance['id']});
+                    }
+                  },
             child: const Text('提升诊断权限'),
           ),
         )

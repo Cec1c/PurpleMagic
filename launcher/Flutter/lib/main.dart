@@ -1437,8 +1437,8 @@ class _PreviewHomeState extends State<PreviewHome> {
                       ),
                       subtitle: Text(
                         model.diagnosticsEnabled
-                            ? '已开启 · 标记问题与导出片段'
-                            : '自动关联游戏，收集问题前后记录',
+                            ? '已开启 · 查看日志与导出诊断包'
+                            : '记录启动、退出和性能状态',
                         style: const TextStyle(fontSize: 11, color: muted),
                       ),
                       trailing: const Icon(Icons.chevron_right_rounded),

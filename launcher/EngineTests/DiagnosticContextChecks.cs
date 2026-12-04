@@ -98,22 +98,27 @@ internal static class DiagnosticContextChecks
             return new([.. JsonSerializer.SerializeToUtf8Bytes(row, DiagnosticJson.Default.DiagnosticRecord), 10], seq, false, "event");
         }
         store.Save(job with { Lines = [Line(1, "business_disconnect"), Line(2, "game_exit")], CriticalTail = true });
-        var exported = store.Export(sid, Path.Combine(temp, "character-context-synthetic.log"));
-        var text = File.ReadAllText(exported.Path);
+        var exported = store.Export(sid, Path.Combine(temp, "character-context-synthetic.zip"));
+        var text = DiagnosticChecks.Text(exported.Path);
         check(text.Contains("character_name") && text.Contains("business_disconnect") && text.Contains("cards_revealed") && !text.Contains("read_token"), "private support log keeps character and business disconnect despite exit zero, without credentials");
         var unknownContext = context with { Fields = new(context.Fields) { ["detail"] = new("bearer-DO-NOT-PERSIST", "current", "") } };
         var unknownId = Guid.NewGuid().ToString("N");
         var unknownJob = DiagnosticChecks.Job(unknownId) with { Summary = DiagnosticChecks.Job(unknownId).Summary with { Context = unknownContext }, Lines = [] };
         store.Save(unknownJob);
-        var unknownExport = store.Export(unknownId, Path.Combine(temp, "unknown-context.log"));
-        check(!File.ReadAllText(unknownExport.Path).Contains("DO-NOT-PERSIST") && File.ReadAllText(unknownExport.Path).Contains("unknown_field_count\":1"), "storage and export independently project unknown context values");
-        check(Directory.GetFiles(root).All(path => !File.ReadAllText(path).Contains("DO-NOT-PERSIST")), "no unknown credential payload reaches disk");
+        var unknownExport = store.Export(unknownId, Path.Combine(temp, "unknown-context.zip"));
+        check(!DiagnosticChecks.Text(unknownExport.Path).Contains("DO-NOT-PERSIST") && DiagnosticChecks.Text(unknownExport.Path).Contains("unknown_field_count\":1"), "storage and export independently project unknown context values");
+        var malformedExport = context with { Fields = new(context.Fields) { ["character_id"] = new("unexpected free text", "current", ""),
+            ["map_id"] = new("1", "current", "free form reason") } };
+        var projected = DiagnosticContextPolicy.Project(malformedExport);
+        check(projected.Fields["character_id"].Value is null && projected.Fields["map_id"].Value is null,
+            "known context fields enforce type and reason grammar independently of wire validation");
+        check(Directory.GetFiles(root).All(path => !DiagnosticChecks.Text(path).Contains("DO-NOT-PERSIST")), "no unknown credential payload reaches disk");
         var script = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../scripts/analyze_diagnostics.py"));
         var analyzerStart = new ProcessStartInfo("python") { ArgumentList = { script, exported.Path }, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8, UseShellExecute = false, CreateNoWindow = true };
         analyzerStart.Environment["PYTHONIOENCODING"] = "utf-8";
         using var analyzer = Process.Start(analyzerStart)!;
         var output = await analyzer.StandardOutput.ReadToEndAsync(); var error = await analyzer.StandardError.ReadToEndAsync(); await analyzer.WaitForExitAsync();
-        check(analyzer.ExitCode == 0, "real exported schema 5 accepted by analyzer: " + error);
+        check(analyzer.ExitCode == 0, "real exported doctor schema 6 accepted by analyzer: " + error);
         using var analysis = JsonDocument.Parse(output);
         check(analysis.RootElement.GetProperty("outcome").GetProperty("state").GetString() == "business_disconnected" && analysis.RootElement.GetProperty("support_summary").GetProperty("event_beijing").GetString()!.EndsWith("+08:00"), "support summary identifies business disconnect, character and Beijing time");
         var target = Environment.GetEnvironmentVariable("PURPLEMAGIC_CONTEXT_SAMPLE");

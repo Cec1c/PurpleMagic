@@ -52,6 +52,7 @@ internal sealed class DiagnosticContextFeed : IDisposable
             snapshot.Status is not ("current" or "last_known" or "waiting") || snapshot.Fields is null || snapshot.Fields.Count > 64)
             throw new InvalidDataException("context_identity_invalid");
         _ = ParseTime(snapshot.Observed_at);
+        if (snapshot.Fields.Keys.Any(DiagnosticContextPolicy.IsSensitive)) throw new InvalidDataException("rejected_sensitive_key");
         foreach (var key in DiagnosticContext.Keys)
             if (!snapshot.Fields.ContainsKey(key)) throw new InvalidDataException("context_field_missing");
         foreach (var (key, field) in snapshot.Fields) {
