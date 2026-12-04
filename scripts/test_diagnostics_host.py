@@ -35,7 +35,7 @@ def main():
             if file.is_file():
                 shutil.copy2(file, game / file.name)
         shutil.copy2(args.fixture_exe, game / 'DNF.exe')
-        fixture = subprocess.Popen([str(game / 'DNF.exe')] + ([] if args.native_crash_fixture else ['--diagnostic-memory-child']),
+        fixture = subprocess.Popen([str(game / 'DNF.exe')] + ([] if args.native_crash_fixture else ['--diagnostic-process-child']),
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
                                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         assert fixture.stdout.readline().strip() == ('ready' if args.native_crash_fixture else '536870912')
@@ -81,7 +81,7 @@ def main():
         status = diagnostic_when(lambda d: d['enabled'] and len(d['instances']) == expected and all(i['selected'] for i in d['instances']))
         instance = next((i for i in status['instances'] if i['pid'] != 0), status['instances'][0])
         if fixture:
-            assert instance['pid'] == fixture.pid and instance['exeVersion'] == 'unsupported'
+            assert instance['pid'] == fixture.pid and instance['exeVersion'] in ('pe32', 'pe64')
         session = instance['id']
         status = diagnostic_when(lambda d: len(d['clips']) == 1)
         status = diagnostic_when(lambda d: all(i['crashStatus'] == 'recording' for i in d['instances']))
@@ -89,32 +89,6 @@ def main():
         report = analyze(Path(result['path']))
         assert report['verified'] and report['records'] > 0
         assert Path(result['path']).suffix == '.log'
-        ledgers = diagnostic_when(lambda d: len(d.get('sessionLedgers') or []) >= 1)['sessionLedgers']
-        client_session_id = ledgers[0]['clientSessionId']
-        inc_reply = call('diagnosticSetIncident', {'incidentId': 'inc-host-e2e-01', 'generateNew': False})
-        assert inc_reply['diagnosticIncidentId'] == 'inc-host-e2e-01'
-        call('diagnosticAssociateCharacter', {'clientSessionId': client_session_id, 'receiverCharacterName': 'HostTester', 'receiverCharacterId': 7})
-        obs1 = call('diagnosticReportObservation', {
-            'clientSessionId': client_session_id,
-            'state': 'missing',
-            'peerScope': 'single_peer',
-            'peerCharacterName': 'TeammateB',
-            'onsetOffsetSeconds': 5,
-            'timeUncertaintyMs': 3000,
-        })['diagnosticObservation']
-        assert obs1['state'] == 'missing' and obs1['sceneEpoch'] == 1
-        obs2 = call('diagnosticReportObservation', {
-            'clientSessionId': client_session_id,
-            'state': 'recovered_after_reentry',
-            'peerScope': 'single_peer',
-            'peerCharacterName': 'TeammateB',
-            'onsetOffsetSeconds': 0,
-            'timeUncertaintyMs': 1000,
-        })['diagnosticObservation']
-        assert obs2['state'] == 'recovered_after_reentry' and obs2['sceneEpoch'] == 2
-        bundle_res = call('diagnosticExportBundle', {'path': str(exports / 'incident-bundle.zip'), 'incidentId': 'inc-host-e2e-01'})['diagnosticExport']
-        bundle_report = analyze(Path(bundle_res['path']))
-        assert bundle_report['verified'] and bundle_report['incident_id'] == 'inc-host-e2e-01' and len(bundle_report['enhanced_logs']) >= 1
         if args.parent_exit:
             assert args.native_crash_fixture
             process.kill()

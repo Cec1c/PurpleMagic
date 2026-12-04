@@ -12,7 +12,7 @@ internal sealed class ObserverBuffer
     internal bool TryWrite(ObserverMessage message)
     {
         var terminal = message.Kind == "native_exception" && message.Fields.GetValueOrDefault("first_chance")?.Value == 0;
-        var ordinary = message.Kind is "player_operations" or "game_focus" or "module_loaded" or "module_unloaded" or "module_identity";
+        var ordinary = message.Kind is "module_loaded" or "module_unloaded" or "module_identity";
         lock (gate) return channel.Reader.Count < (terminal ? 256 : ordinary ? 128 : 248) && channel.Writer.TryWrite(message);
     }
     internal bool TryRead(out ObserverMessage? message) => channel.Reader.TryRead(out message);

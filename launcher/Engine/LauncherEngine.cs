@@ -404,7 +404,7 @@ public sealed class LauncherEngine : IDisposable
             }
             var channels = await ChannelProbe.Check(Profile, m => Emit("checking", m));
             diagnostics.Event("channel_verified", stageClock.Elapsed.TotalMilliseconds, channels.ServerId); stageClock.Restart();
-            Emit("logging-in", "正在验证账号…"); using var api = new PlayerApi(Profile, status => diagnostics.Event("account_http_response", number: status), trace => diagnostics.RecordHttpTrace(trace));
+            Emit("logging-in", "正在验证账号…"); using var api = new PlayerApi(Profile, status => diagnostics.Event("account_http_response", number: status));
             var correlation = preferences.Diagnostics is { Enabled: true, HasConsent: true } ? Guid.NewGuid().ToString("N") : null;
             var reply = await api.Submit("login", input.Account.Trim(), input.Password, Device(), diagnosticCorrelationId: correlation);
             if (correlation is not null) diagnostics.LoginContext(Profile, correlation, reply.Diagnostics);
@@ -481,11 +481,6 @@ public sealed class LauncherEngine : IDisposable
     }
     public Task<DiagnosticExport> ExportDiagnostics(string sessionId, string target) => diagnostics.Export(sessionId, target);
     public Task ElevateDiagnostics(string sessionId) => diagnostics.Elevate(sessionId);
-    public Task<string> SetDiagnosticIncident(ContractIncidentInput input) => diagnostics.SetIncident(input);
-    public Task AssociateDiagnosticCharacter(ContractCharacterInput input) => diagnostics.AssociateCharacter(input);
-    public Task<string> MarkDiagnosticEntry(ContractEntryInput input) => diagnostics.MarkEntry(input);
-    public Task<ContractObservationItem> ReportDiagnosticObservation(ContractObservationInput input) => diagnostics.ReportObservation(input);
-    public Task<DiagnosticExport> ExportDiagnosticBundle(ContractBundleExportInput input) => diagnostics.ExportBundle(input);
     public void RecordDiagnosticError(Exception error) => diagnostics.Failure("operation_error", error);
     public void StopProtectedGames()
     {

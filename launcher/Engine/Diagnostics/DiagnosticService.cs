@@ -12,19 +12,17 @@ internal sealed class DiagnosticSession(ReadOnlyGameProcess? process, string pvf
     public readonly string Id = process?.Identity.Id ?? Guid.NewGuid().ToString("N");
     public const int CaptureLimit = 512 * 1024;
     public readonly DiagnosticRing Ring = new(process is null ? 256 * 1024 : 2 * 1024 * 1024);
-    public At5tModule? Module;
     public DiagnosticObserverClient? Observer;
     public DiagnosticContextFeed? ContextFeed;
     public string CrashStatus = "starting";
     public double ExitObserved;
-    public bool HasOperations, HasExceptions;
+    public bool HasExceptions;
     public bool CriticalPending;
     public long Sequence, Errors, Dropped;
     public long LoginAttempt;
     public double NextBasic, NextSample, SamplingUntil, LastSample, LastFull, NextFlush, TimeOffset;
-    public int Interval = 5, Late;
-    public uint AutoScene;
-    public bool Fresh, Truncated;
+    public int Interval = 10000;
+    public bool Truncated;
     public string StartedUtc = process is null ? DateTime.UtcNow.ToString("O") : DateTime.FromFileTimeUtc(process.Identity.Created).ToString("O");
     public int CaptureBytes;
     public readonly List<DiagnosticLine> Capture = [];
@@ -40,7 +38,7 @@ internal sealed class DiagnosticService : IDisposable
 {
     private readonly string root;
     private readonly DiagnosticStorage storage;
-    private readonly ContractDiagnosticsLedger contractLedger;
+    private readonly CancellationTokenSource lifetime = new();
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private readonly Channel<Action> commands = Channel.CreateBounded<Action>(new BoundedChannelOptions(64) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
     // Bounded batches: two pending plus one being written, at most 512 KiB each.
@@ -69,16 +67,13 @@ internal sealed class DiagnosticService : IDisposable
     private bool writeFailed;
     private volatile DiagnosticStatus status = new(false, "off", "已关闭", [], []);
     public DiagnosticStatus Status => status;
-    internal ContractDiagnosticsLedger ContractLedger => contractLedger;
     public event Action? Changed;
     public DiagnosticService(string stateRoot)
     {
         root = Path.Combine(stateRoot, "diagnostics"); storage = new(Path.Combine(root, "logs"));
-        contractLedger = new(stateRoot);
-        contractLedger.Changed += () => Post(Publish);
         LoadRegistry();
         Publish();
-        writer = Task.Run(WriteLoop); worker = Task.Factory.StartNew(Loop, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        writer = Task.Run(WriteLoop); worker = Task.Run(Loop);
         notifications = Task.Run(NotifyLoop);
     }
     private void LoadRegistry()
@@ -119,12 +114,6 @@ internal sealed class DiagnosticService : IDisposable
         string? sourceId = null)
     {
         value = value with { Enabled = value.Enabled && value.HasConsent };
-        try
-        {
-            var effectiveProfile = profile ?? new ServerS5A3.PlayerProfile("", "", "", "", "", 0, "", pvf, "");
-            contractLedger.Configure(value.Enabled, directory, effectiveProfile, sequence, contentVersion, sourceId);
-        }
-        catch (Exception) { /* Contract ledger configuration is best effort. */ }
         Post(() => {
             if (options.Enabled && (!value.Enabled || directory != clientDirectory)) EndAll(value.Enabled ? "client_directory_changed" : "diagnostics_disabled");
             options = value with { ProblemType = "auto" }; clientDirectory = directory; pvfHash = pvf; publication = sequence;
@@ -132,20 +121,13 @@ internal sealed class DiagnosticService : IDisposable
             Publish();
         });
     }
-    public void RecordHttpTrace(ServerS5A3.HttpTraceSample sample)
-    {
-        try { contractLedger.RecordHttpTrace(sample); }
-        catch (Exception) { /* Never throw into HTTP paths. */ }
-    }
+    public void RecordHttpTrace(ServerS5A3.HttpTraceSample sample) => Event("http_response", sample.DurationMs, sample.HttpStatus);
     public void Track(Process game, string executable, string handoffMode = "direct_child")
     {
         try {
             var pid = game.Id; var created = game.StartTime.ToUniversalTime().ToFileTimeUtc();
-            try { contractLedger.TrackLaunch(game, executable, handoffMode); }
-            catch (Exception) { /* Best effort contract session start. */ }
             Post(() => {
                 using var identity = new ReadOnlyGameProcess(pid, executable, created);
-                contractLedger.BindEnhancedSession(pid, identity.Identity.Created, identity.Identity.Id);
                 managed[pid] = identity.Identity;
                 pendingStarts[pid] = attempt;
                 if (managed.Count > 2) { var old = managed.Keys.First(k => k != pid); managed.Remove(old); pendingStarts.Remove(old); }
@@ -171,9 +153,7 @@ internal sealed class DiagnosticService : IDisposable
                     var serverEvent = kind is "context_changed" or "connection_changed" or "character_changed" or "settlement_changed" or "business_disconnect";
                     Record(s, "event", "server", new() { ["attempt"] = new(s.LoginAttempt) }, context.Status == "current" ? "ok" : "partial", 0, kind, observedUtc: serverEvent ? context.ObservedAt : null, context: context);
                     if (kind == "business_disconnect") s.CriticalPending = true;
-                    if (s.Process is not null) contractLedger.UpdateServerContext(s.Process.Identity.Pid, s.Id, kind, context);
                 }
-                if (targets.All(t => t.Process is null)) contractLedger.UpdateServerContext(null, null, kind, context);
             }));
         });
     }
@@ -208,7 +188,7 @@ internal sealed class DiagnosticService : IDisposable
             }
         });
     }
-    private static readonly HashSet<string> EventCodes = ["metadata_verified", "update_complete", "update_error", "login_started", "client_verified", "channel_verified", "account_http_response", "account_verified", "process_started", "login_error", "operation_error"];
+    private static readonly HashSet<string> EventCodes = ["http_response", "metadata_verified", "update_complete", "update_error", "login_started", "client_verified", "channel_verified", "account_http_response", "account_verified", "process_started", "login_error", "operation_error"];
     public Task Elevate(string id) => Send(() => {
         var s = sessions.SingleOrDefault(s => s.Id == id);
         if (!options.Enabled || !options.HasConsent || s?.Process is null || s.CrashStatus is not ("disabled" or "access_denied" or "elevation_cancelled")) throw new InvalidOperationException("此启动无需提升诊断权限。");
@@ -223,8 +203,6 @@ internal sealed class DiagnosticService : IDisposable
             else if (message.Kind is "access_denied" or "elevation_cancelled" or "attach_failed" or "observer_failed" or "observer_timeout" or "platform_unsupported") s.CrashStatus = message.Kind;
             else if (message.Kind == "observer_disconnected" && s.CrashStatus is "recording" or "starting") s.CrashStatus = "observer_disconnected";
             else if (message.Kind == "observer_stopped" && s.CrashStatus == "recording") s.CrashStatus = "stopped";
-            if (message.Kind == "operations_unavailable") s.Missing.Add("player_operations:unavailable");
-            if (message.Kind == "player_operations") s.HasOperations = true;
             if (message.Kind == "native_exception") s.HasExceptions = true;
             if (message.Kind == "native_exception") s.CriticalPending = true;
             if (message.Kind == "observer_dropped") s.Dropped += (long)(message.Fields.GetValueOrDefault("count")?.Value ?? 0);
@@ -235,76 +213,6 @@ internal sealed class DiagnosticService : IDisposable
     }
     private bool ShouldAttachCrashDebugger() =>
         options.AttachCrashDebugger || Environment.GetEnvironmentVariable("PURPLEMAGIC_ATTACH_CRASH_DEBUGGER") == "1";
-    public Task<string> SetIncident(ContractIncidentInput input) => Task.Run(() =>
-    {
-        var id = contractLedger.SetIncident(input);
-        Post(Publish);
-        return id;
-    });
-    public Task AssociateCharacter(ContractCharacterInput input) => Task.Run(() =>
-    {
-        contractLedger.AssociateCharacter(input);
-        Post(() =>
-        {
-            if (options.Enabled)
-            {
-                var (_, list, _) = contractLedger.SnapshotUiStatus();
-                var target = list.FirstOrDefault(x => x.ClientSessionId == input.ClientSessionId);
-                var active = target?.Pid is { } p ? sessions.FirstOrDefault(s => s.Process?.Identity.Pid == p) : null;
-                if (active is not null)
-                {
-                    Record(active, "event", "launcher", new()
-                    {
-                        ["character_id"] = input.ReceiverCharacterId is { } cid ? new(cid) : new(null, "not_applicable", "user_name_only")
-                    }, "ok", 0, "user_character_associated");
-                }
-            }
-            Publish();
-        });
-    });
-    public Task<string> MarkEntry(ContractEntryInput input) => Task.Run(() =>
-    {
-        var entryId = contractLedger.MarkNewEntry(input);
-        Post(Publish);
-        return entryId;
-    });
-    public Task<ContractObservationItem> ReportObservation(ContractObservationInput input) => Task.Run(() =>
-    {
-        var item = contractLedger.ReportObservation(input);
-        Post(() =>
-        {
-            if (options.Enabled && item.Pid is { } p)
-            {
-                var active = sessions.FirstOrDefault(s => s.Process?.Identity.Pid == p);
-                if (active is not null)
-                {
-                    Record(active, "event", "launcher", new()
-                    {
-                        ["contract_event_seq"] = new(item.EventSeq),
-                        ["scene_epoch"] = new(item.SceneEpoch)
-                    }, "ok", 0, "observation_" + item.State);
-                }
-            }
-            Publish();
-        });
-        return item;
-    });
-    public async Task<DiagnosticExport> ExportBundle(ContractBundleExportInput input)
-    {
-        if (Interlocked.CompareExchange(ref exporting, 1, 0) != 0) throw new InvalidOperationException("正在导出，请稍候。");
-        try
-        {
-            var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            await Send(() =>
-            {
-                foreach (var active in sessions) Flush(active, "recording", wait: true);
-            });
-            await saves.Writer.WriteAsync(new(new("bundle", "bundle", "", "", 0, "", "barrier", 0, 0, 0, 0, false, [], [], 0), [], "", "") { Completion = completion });
-            await completion.Task;
-            return await contractLedger.ExportBundleAsync(input, storage.ReadCompleteLogBytes);
-        }
-        finally { Volatile.Write(ref exporting, 0); }
-    }
     public async Task<DiagnosticExport> Export(string sessionId, string target)
     {
         if (Interlocked.CompareExchange(ref exporting, 1, 0) != 0) throw new InvalidOperationException("正在导出，请稍候。");
@@ -352,8 +260,8 @@ internal sealed class DiagnosticService : IDisposable
                 Errors = index?.Summary.Errors ?? 0, Dropped = index?.Summary.Dropped ?? 0,
                 Truncated = index?.Summary.Truncated ?? false, Observer = observer };
             if (index is not null) {
-                s.StartedUtc = index.StartedUtc; s.HasSamples = index.Summary.Categories.Contains("at5t");
-                s.HasOperations = index.Summary.Categories.Contains("player_operations"); s.HasExceptions = index.Summary.Categories.Contains("native_exception");
+                s.StartedUtc = index.StartedUtc; s.HasSamples = index.Summary.Categories.Contains("performance");
+                s.HasExceptions = index.Summary.Categories.Contains("native_exception");
             }
             pendingStarts.Remove(process.Identity.Pid);
             // Copy only this launch attempt, never another game's process records.
@@ -368,15 +276,13 @@ internal sealed class DiagnosticService : IDisposable
             }
             s.ContextFeed ??= new(s.Id, "launch_binding_unavailable");
             launchAttempts.Remove(loginAttempt);
-            if (process.Version != "unsupported") s.Module = new(process, process.ModuleBase); else s.Phase = "unsupported";
             sessions.Add(s); managed[process.Identity.Pid] = process.Identity; SaveRegistry();
-            contractLedger.TrackVerifiedProcess(process.Identity.Pid, process.Identity.Created, process.Identity.WindowsSession, process.Identity.Path, "discovered_process", s.Id);
             var snap = s.ContextFeed.Snapshot();
-            if (snap.ReceivedAt is not null) contractLedger.UpdateServerContext(process.Identity.Pid, s.Id, "context_changed", snap);
             s.Identity = Record(s, "identity", "collector", new() {
                 ["pid"] = new(process.Identity.Pid), ["created_unix_ms"] = new(new DateTimeOffset(DateTime.FromFileTimeUtc(process.Identity.Created)).ToUnixTimeMilliseconds()),
                 ["windows_session"] = new(process.Identity.WindowsSession), ["publication_sequence"] = new(publication),
                 ["server_events"] = snap.ReceivedAt is not null ? new(1) : new(null, "not_applicable", "awaiting_server_context") }, "ok", 0, "game_bound");
+            if (index is null) Record(s, "event", "process", process.StaticImage(), "ok", 0, "image_properties");
             Flush(s, "recording");
         }
         catch (Exception e) when (e is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException or OverflowException) { observer?.Dispose(); retryAfter[process.Identity.Pid] = clock.Elapsed.TotalMilliseconds + 30000; process.Dispose(); error = "process_binding_failed"; }
@@ -413,7 +319,7 @@ internal sealed class DiagnosticService : IDisposable
     }
     private DiagnosticLine Record(DiagnosticSession s, string type, string module, Dictionary<string, DiagnosticField> fields, string quality, double readMs, string? reason = null, bool full = true, double? observedTime = null, string? observedUtc = null, DiagnosticEvidence? evidence = null, DiagnosticContext? context = null)
     {
-        var now = (observedTime ?? clock.Elapsed.TotalMilliseconds) + s.TimeOffset; var n = ++s.Sequence;
+        var now = (observedTime ?? clock.Elapsed.TotalMilliseconds) + s.TimeOffset; var n = Interlocked.Increment(ref s.Sequence);
         foreach (var (name, value) in fields)
             if (s.Missing.Count < 128 && value.Status is "unsupported" or "read_failed") s.Missing.Add(name + ":" + value.Status);
         var record = new DiagnosticRecord(n, observedUtc ?? DateTime.UtcNow.ToString("O"), now, type, module, s.Id, readMs, quality, fields, reason, type == "sample" && !full ? s.FullSequence : null, evidence,
@@ -434,23 +340,23 @@ internal sealed class DiagnosticService : IDisposable
     private void Flush(DiagnosticSession s, string reason, bool wait = false)
     {
         var context = s.ContextFeed?.Snapshot() ?? DiagnosticContext.Unavailable(s.Id, "not_authenticated");
-        var missing = new List<string> { "frame_time_not_instrumented", "native_distance_result_not_instrumented", "function_order_is_not_observed" };
+        var missing = new List<string>();
         if (context.Status != "current") missing.Add("server_context:" + context.Status + ":" + context.Reason);
         foreach (var (key, value) in context.Fields) if (value.Status == "unavailable") missing.Add(key + ":" + value.Reason);
         if (s.Process is null) missing.Add("no_game_process");
-        else { if (s.Module is null) missing.Add("at5t_unsupported_exe"); if (s.Process.PvfHash == "") missing.Add("pvf_hash_unavailable"); }
+        else { if (s.Process.PvfHash == "") missing.Add("pvf_hash_unavailable"); }
         if (s.Process is not null && s.CrashStatus is not ("recording" or "stopped")) missing.Add("native_exceptions:" + s.CrashStatus);
         var categories = new List<string> { "basic" };
         if (s.Process is not null) categories.Add("performance");
-        if (s.HasSamples) categories.Add("at5t"); if (s.HasOperations) categories.Add("player_operations"); if (s.HasExceptions) categories.Add("native_exception");
+        if (s.HasExceptions) categories.Add("native_exception");
         missing.AddRange(s.Missing);
-        var sharedIncident = contractLedger.FindSharedIncidentForEnhanced(s.Id);
-        var summaryIncident = !string.IsNullOrEmpty(sharedIncident) ? sharedIncident : s.Id;
-        var summary = new DiagnosticSummary(s.Id, summaryIncident, s.Process?.Hash ?? "", s.Process?.PvfHash ?? "", s.Publication, s.Process?.Version ?? "launcher",
+        var summary = new DiagnosticSummary(s.Id, s.Id, s.Process?.Hash ?? "", s.Process?.PvfHash ?? "", s.Publication, s.Process?.Version ?? "launcher",
             reason, 0, s.Errors, s.Dropped, s.Ring.Overwritten, s.Truncated, [.. missing],
             [.. categories], s.Interval, ServerEventsConnected: context.ReceivedAt is not null,
             ServerClockOffsetMs: context.Clock.OffsetMs, ServerClockUncertaintyMs: context.Clock.UncertaintyMs,
-            CorrelationId: context.CorrelationId, ExpectedPvfSha256: s.PvfHash, ReleaseChannel: ServerS5A3.LauncherBuild.Flavor, Context: context);
+            CorrelationId: context.CorrelationId, ExpectedPvfSha256: s.PvfHash, ReleaseChannel: ServerS5A3.LauncherBuild.Flavor, Context: context,
+            Integrity: new(s.Id, s.Id, s.Process?.Identity.Pid, s.Process is null ? null : DateTime.FromFileTimeUtc(s.Process.Identity.Created).ToString("O"),
+                s.Sequence > 0 ? 1 : 0, s.Sequence, s.StartedUtc, DateTime.UtcNow.ToString("O"), reason == "recording" ? "incomplete_active" : "complete", QueueDropped: s.Dropped));
         DiagnosticLine[] lines = [.. s.Capture]; var omitted = 0;
         if (s.CriticalPending) {
             var tail = new List<DiagnosticLine>(); var bytes = 0;
@@ -487,37 +393,7 @@ internal sealed class DiagnosticService : IDisposable
                 var perf = s.Process.Performance();
                 Record(s, "performance", "process", perf, perf.Values.Any(f => f.Status == "read_failed") ? "partial" : "ok", clock.Elapsed.TotalMilliseconds - start);
             }
-            s.NextBasic = now + 1000;
-            if (s.Module is not null && s.SamplingUntil == 0)
-            {
-                var scene = s.Module.Sample(now, false);
-                Record(s, "scene", "at5t", scene, s.Module.Quality, clock.Elapsed.TotalMilliseconds - start);
-                if (s.Module.HasVehicle && s.AutoScene != s.Module.Scene)
-                { s.AutoScene = s.Module.Scene; StartSampling(s, now, 30000); Record(s, "event", "collector", [], "ok", 0, "at5t_scene_detected"); }
-                if (!s.Module.HasVehicle) s.AutoScene = 0;
-            }
-        }
-        if (s.SamplingUntil > 0)
-        {
-            if (now >= s.SamplingUntil) { s.SamplingUntil = 0; s.Phase = s.Module is null ? "unsupported" : "basic"; Record(s, "event", "collector", [], "ok", 0, "sampling_limit"); }
-            else if (s.Module is not null && now >= s.NextSample)
-            {
-                var start = clock.Elapsed.TotalMilliseconds; var sample = s.Module.Sample(now, true); var duration = clock.Elapsed.TotalMilliseconds - start;
-                var full = s.Previous.Count == 0 || now - s.LastFull >= 1000;
-                var delta = full ? new Dictionary<string, DiagnosticField>(sample) : sample.Where(x => !s.Previous.TryGetValue(x.Key, out var old) || old != x.Value).ToDictionary(x => x.Key, x => x.Value);
-                foreach (var gone in s.Previous.Keys.Except(sample.Keys)) delta[gone] = new(null, "not_applicable", "field_removed");
-                delta["timing.interval_ms"] = new(s.LastSample == 0 ? 0 : now - s.LastSample); delta["timing.target_ms"] = new(s.Interval);
-                Record(s, "sample", "at5t", delta, s.Module.Quality, duration, full ? "full" : "delta", full);
-                if (full) s.LastFull = now;
-                s.Previous = s.FullSequence == 0 ? [] : sample;
-                var interval = s.LastSample == 0 ? s.Interval : now - s.LastSample;
-                s.LastSample = now;
-                if (duration > s.Interval || interval > s.Interval * 1.8) { s.Dropped += Math.Max(1, (long)(Math.Max(duration, interval) / s.Interval) - 1); if (++s.Late >= 5) { s.Interval = Math.Min(100, s.Interval * 2); s.Late = 0; Record(s, "event", "collector", new() { ["interval_ms"] = new(s.Interval) }, "ok", 0, "sampling_backpressure"); } }
-                s.NextSample = clock.Elapsed.TotalMilliseconds + s.Interval; s.Phase = "sampling";
-                if (s.Module.Fresh && !s.Fresh) Record(s, "event", "collector", [], "ok", 0, "candidate_input_edge"); s.Fresh = s.Module.Fresh;
-                if (s.Module.Quality == "ok" && !s.Module.HasVehicle) { s.SamplingUntil = 0; Record(s, "event", "collector", [], "ok", 0, "scene_exit"); }
-            }
-            else if (s.Module is null) s.Phase = s.Process is null ? "basic" : "unsupported";
+            s.NextBasic = now + s.Interval;
         }
         if (s.Process is not null && now >= s.NextFlush) Flush(s, "recording");
     }
@@ -529,9 +405,11 @@ internal sealed class DiagnosticService : IDisposable
         Flush(s, reason, wait: true); s.ContextFeed?.Dispose(); sessions.Remove(s); s.Process?.Dispose();
     }
     private void EndAll(string reason) { bindingObserver?.Dispose(); launcher?.ContextFeed?.Dispose(); launcher = null; foreach (var launch in launchAttempts.Values) launch.ContextFeed?.Dispose(); launchAttempts.Clear(); foreach (var s in sessions.ToArray()) End(s, reason); foreach (var p in candidates.Values) p.Dispose(); candidates.Clear(); }
-    private void Loop()
+    private async Task Loop()
     {
-        using var pacer = new DiagnosticPacer();
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+        var tick = timer.WaitForNextTickAsync(lifetime.Token).AsTask();
+        var commandReady = commands.Reader.WaitToReadAsync(lifetime.Token).AsTask();
         double discover = 0, publish = 0;
         try
         {
@@ -550,9 +428,12 @@ internal sealed class DiagnosticService : IDisposable
                     foreach (var s in sessions.ToArray()) try { Sample(s, clock.Elapsed.TotalMilliseconds); } catch (Exception) { error = "collector_read_failed"; End(s, "collector_error"); }
                 }
                 if (now >= publish) { Publish(); publish = now + 1000; }
-                pacer.Wait(options.Enabled && sessions.Any(s => s.SamplingUntil > now) ? 5 : 100);
+                await Task.WhenAny(tick, commandReady);
+                if (tick.IsCompleted) { if (!await tick) break; tick = timer.WaitForNextTickAsync(lifetime.Token).AsTask(); }
+                if (commandReady.IsCompleted) { if (!await commandReady) break; commandReady = commands.Reader.WaitToReadAsync(lifetime.Token).AsTask(); }
             }
         }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         finally {
             if (binding is not null) try { var result = binding.GetAwaiter().GetResult(); result.Observer?.Dispose(); result.Process.Dispose(); } catch (Exception) { }
             while (commands.Reader.TryRead(out var pending)) pending();
@@ -595,18 +476,7 @@ internal sealed class DiagnosticService : IDisposable
         var rows = sessions.Select(s => new DiagnosticInstance(s.Id, s.Process!.Window, s.Process!.Identity.Pid, s.StartedUtc, s.Phase, s.Process!.Version, true, s.CrashStatus)).ToArray();
         var phase = !options.Enabled ? "off" : error != "" ? "error" : sessions.Count > 0 ? "basic" : "waiting";
         var message = phase switch { "off" => "已关闭", "error" => "日志记录异常：" + error, "basic" => "正在记录本次启动", _ => binding is not null ? "正在读取游戏版本" : "等待游戏启动" };
-        var (activeIncident, ledgers, observations) = contractLedger.SnapshotUiStatus();
-        status = new(options.Enabled, phase, message, rows, clips)
-        {
-            ActiveIncidentId = activeIncident,
-            SessionLedgers = ledgers,
-            RecentObservations = observations
-        };
-    }
-    private static void StartSampling(DiagnosticSession s, double now, double duration)
-    {
-        s.SamplingUntil = now + duration; s.NextSample = now; s.LastSample = 0; s.LastFull = 0;
-        s.Interval = 5; s.Late = 0; s.Fresh = false; s.Previous.Clear();
+        status = new(options.Enabled, phase, message, rows, clips);
     }
     private async Task NotifyLoop()
     {
@@ -622,8 +492,8 @@ internal sealed class DiagnosticService : IDisposable
     }
     public void Dispose()
     {
-        closing = true; commands.Writer.TryComplete();
+        closing = true; commands.Writer.TryComplete(); lifetime.Cancel();
         try { worker.GetAwaiter().GetResult(); writer.GetAwaiter().GetResult(); }
-        finally { contractLedger.Dispose(); clock.Stop(); }
+        finally { lifetime.Dispose(); clock.Stop(); }
     }
 }

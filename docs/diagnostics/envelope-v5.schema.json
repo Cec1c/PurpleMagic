@@ -1056,6 +1056,99 @@
                   "pattern": "^[a-z0-9_]{1,48}$"
                 }
               }
+            },
+            "integrity": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "client_session_id",
+                "launch_instance_id",
+                "process_created_utc",
+                "coverage_started_utc",
+                "coverage_ended_utc",
+                "completion_status",
+                "pid",
+                "first_event_seq",
+                "last_event_seq",
+                "queue_dropped",
+                "tier1_evicted_middle",
+                "critical_events_lost",
+                "duplicate_events_collapsed",
+                "truncated_records",
+                "disk_write_failures",
+                "budget_bytes_used",
+                "budget_bytes_limit"
+              ],
+              "properties": {
+                "client_session_id": {
+                  "type": "string"
+                },
+                "launch_instance_id": {
+                  "type": "string"
+                },
+                "process_created_utc": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "coverage_started_utc": {
+                  "type": "string"
+                },
+                "coverage_ended_utc": {
+                  "type": "string"
+                },
+                "completion_status": {
+                  "type": "string"
+                },
+                "pid": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "first_event_seq": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "last_event_seq": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "queue_dropped": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "tier1_evicted_middle": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "critical_events_lost": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "duplicate_events_collapsed": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "truncated_records": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "disk_write_failures": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "budget_bytes_used": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "budget_bytes_limit": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
             }
           }
         },

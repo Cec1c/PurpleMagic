@@ -8,44 +8,6 @@ using Dnf90.Launcher.Diagnostics;
 
 internal static class DiagnosticChecks
 {
-    internal sealed class Memory : IDiagnosticMemory
-    {
-        public readonly Dictionary<uint, byte[]> Blocks = [];
-        public Func<uint, int, byte[]?>? Intercept;
-        public byte[] Read(uint address, int size)
-        {
-            if (Intercept?.Invoke(address, size) is { } replacement) return replacement;
-            foreach (var (start, data) in Blocks)
-                if (address >= start && (ulong)address + (uint)size <= (ulong)start + (uint)data.Length) return data.AsSpan((int)(address - start), size).ToArray();
-            throw new IOException("fixture_unmapped");
-        }
-        public void Block(uint address, int bytes = 0x8000) => Blocks[address] = new byte[bytes];
-        public void Put(uint address, byte[] data)
-        {
-            foreach (var (start, block) in Blocks)
-                if (address >= start && (ulong)address + (uint)data.Length <= (ulong)start + (uint)block.Length) { data.CopyTo(block, (int)(address - start)); return; }
-            throw new Exception("fixture write bounds");
-        }
-        public void U32(uint a, uint v) => Put(a, BitConverter.GetBytes(v));
-        public void Float(uint a, float v) => Put(a, BitConverter.GetBytes(v));
-    }
-    internal static Memory Fixture()
-    {
-        var m = new Memory();
-        foreach (var a in new uint[] { 0x057b6000, 0x057f8000, 0x10000000, 0x11000000, 0x12000000, 0x13000000, 0x14000000, 0x15000000, 0x16000000, 0x17000000, 0x18000000, 0x19000000 }) m.Block(a);
-        m.U32(0x057b6fb0, 0x10000000); m.U32(0x057b6fb8, 0x19000000);
-        m.U32(0x100000c8, 0x12000000); m.U32(0x1200000c, 0x12001000); m.U32(0x12000010, 0x12001004); m.U32(0x12001000, 0x11000000); m.U32(0x11000400, 61235);
-        m.U32(0x10000000, 0x15000000); m.U32(0x15000cac, 0x02775fb0); m.U32(0x10003de0, 0x14000000); m.U32(0x1000643c, 0x13000000);
-        m.U32(0x14000004, 0x14001000); m.U32(0x14000008, 0x1400101c); m.U32(0x14001004, 0x14002000); m.U32(0x14001008, 0x14002004); m.U32(0x14002000, 4);
-        m.U32(0x14001014, 50); m.U32(0x14001018, 100); m.Put(0x14000030, [1]);
-        m.U32(0x13000070, 0x13001000); m.U32(0x13000074, 0x13001008); m.U32(0x13001000, 0x14000000);
-        m.U32(0x13000038, 0x13002000); m.U32(0x1300003c, 0x13002018); m.U32(0x13002000, 4); m.U32(0x13002004, 100); m.U32(0x13002008, 10000); m.Put(0x1300200c, [1, 1]);
-        m.U32(0x057f8a18, 0x16000000); m.U32(0x16000024, 0x17000000);
-        m.U32(0x100000b8, 0x18000000); m.U32(0x110000b8, 0x18001000);
-        foreach (var p in new uint[] { 0x18000000, 0x18001000 }) { m.U32(p + 12, 0x15002000); m.Float(p + 16, p == 0x18000000 ? 655 : 615); m.Float(p + 20, 244); }
-        m.U32(0x15002000, 0x0288e950); m.Block(0x057c2000, 0x1000); m.Float(0x057c2918, 2);
-        return m;
-    }
     internal static DiagnosticLine Line(string session, int n, double time, bool full = true, string type = "sample", Dictionary<string, DiagnosticField>? fields = null, long baseSequence = 1)
     {
         var r = new DiagnosticRecord(n, new DateTime(2026, 10, 20, 6, 0, 0, DateTimeKind.Utc).AddMilliseconds(time).ToString("O"), time, type, "fixture", session, .1, "ok", fields ?? [], full ? "full" : "delta", full ? null : baseSequence);
@@ -55,8 +17,8 @@ internal static class DiagnosticChecks
     internal static DiagnosticSave Job(string session, int records = 3)
     {
         var id = Guid.NewGuid().ToString("N"); var time = new DateTime(2026, 10, 20, 6, 0, 0, DateTimeKind.Utc);
-        return new(new(session, id, new string('a', 64), new string('b', 64), 0, "synthetic", "fixture_complete", records, 0, 0, 0, false, ["synthetic_fixture_no_player_data"], ["basic", "at5t"], 5),
-            Enumerable.Range(1, records).Select(i => Line(session, i, i * 5, true, i == 1 ? "identity" : "sample", new() { ["actor.action"] = new(0), ["unavailable"] = new(null, "unsupported", "fixture") })).ToArray(), time.AddMilliseconds(5).ToString("O"), time.AddMilliseconds(records * 5).ToString("O"));
+        return new(new(session, id, new string('a', 64), new string('b', 64), 0, "synthetic", "fixture_complete", records, 0, 0, 0, false, ["synthetic_fixture_no_player_data"], ["basic", "performance"], 10000),
+            Enumerable.Range(1, records).Select(i => Line(session, i, i * 5, true, i == 1 ? "identity" : "sample", new() { ["cpu_pct"] = new(0), ["unavailable"] = new(null, "unsupported", "fixture") })).ToArray(), time.AddMilliseconds(5).ToString("O"), time.AddMilliseconds(records * 5).ToString("O"));
     }
     internal static void VerifyLog(string path, Action<bool, string> check)
     {
@@ -72,27 +34,6 @@ internal static class DiagnosticChecks
     {
         await CrashDiagnosticsChecks.Run(temp, check);
         check(!new DiagnosticOptions().Enabled, "diagnostics default off");
-        check(At5tModule.VersionFor(new string('a', 64), 111812608) == "unsupported", "unknown EXE cannot use memory layout");
-        var m = Fixture(); var module = new At5tModule(m, 0x400000); var snapshot = module.Sample(0, true);
-        check(module.Quality == "ok" && module.HasVehicle && module.Fresh, "AT5T stable full identity");
-        check(snapshot["actor.action"].Value == 0 && snapshot["actor.action"].Status == "ok", "protected valid zero distinct from failure");
-        check(snapshot["rule.0.logical.0"].Value == 4 && snapshot["rule.0.minimum_duration"].Value == 50 && snapshot["logical4.0.held_duration"].Value == 10000, "rules input time held row order");
-        check(snapshot["descriptor.registered"].Value == 1 && snapshot["vehicle.0.distance_xy"].Value == 40 && snapshot["actor.z"].Value == 0, "registration and actual physics position distance");
-        m.U32(0x14002000, 7); check(module.Sample(10, true)["rule.0.logical.0"].Value == 7, "nested rule change observed");
-        m.U32(0x14001014, uint.MaxValue); check(module.Sample(12, true)["rule.0.minimum_duration"].Value == -1, "signed rule timing sentinel preserved");
-        m.Put(0x18000098, [1]); m.U32(0x18000094, 0x19000000);
-        check(module.Sample(15, true)["actor.position"].Status == "unsupported", "delegated physics not guessed");
-        m = Fixture(); var reads = 0; m.Intercept = (address, _) => address == 0x14002000 && ++reads == 2 ? BitConverter.GetBytes(9u) : null;
-        module = new(m, 0x400000); snapshot = module.Sample(0, true);
-        check(module.Quality == "unstable" && snapshot["actor.address"].Value is null, "rule content mutation invalidates composite sample");
-        m = Fixture(); m.Intercept = (address, _) => address == 0x057b6fb4 ? throw new IOException() : null;
-        snapshot = new At5tModule(m, 0x400000).Sample(0, true); check(!snapshot.ContainsKey("actor.address"), "failed override never falls back to primary");
-        m = Fixture(); m.U32(0x13000074, 0x13001009);
-        snapshot = new At5tModule(m, 0x400000).Sample(0, true); check(snapshot["descriptor.registered"].Value is null && snapshot["descriptor.registered"].Status == "read_failed", "partial vector not mistaken for unregistered");
-        m = Fixture(); m.U32(0x17002114, 0x12345678);
-        check(new At5tModule(m, 0x400000).Sample(0, true)["actor.action"].Value is null, "protection integrity failure null");
-        m = Fixture(); module = new(m, 0x400000); module.Sample(0, true); m.U32(0x100000c8, 0);
-        check(!module.Sample(10, true).ContainsKey("vehicle.0.address"), "scene exit clears cached vehicle identity");
         var ring = new DiagnosticRing(1800); var sid = Guid.NewGuid().ToString("N");
         for (var i = 0; i < 1000; i++) ring.Add(Line(sid, i, i * 500, i % 10 == 0));
         var retained = ring.Snapshot(); check(ring.Bytes <= 1800 && ring.Overwritten > 0 && (retained.Length == 0 || retained.First().Full), "bounded ring retains complete delta base");
@@ -189,15 +130,15 @@ internal static class DiagnosticChecks
     }
     private static async Task Native(string temp, Action<bool, string> check)
     {
-        using var child = Process.Start(new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardInput = true, ArgumentList = { "--diagnostic-memory-child" } })!;
+        using var child = Process.Start(new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardInput = true, ArgumentList = { "--diagnostic-process-child" } })!;
         try {
-            var address = uint.Parse((await child.StandardOutput.ReadLineAsync())!);
+            _ = await child.StandardOutput.ReadLineAsync();
             using var read = new ReadOnlyGameProcess(child.Id, Environment.ProcessPath!, child.StartTime.ToUniversalTime().ToFileTimeUtc());
-            read.VerifyImage(); check(read.Version == "unsupported" && BitConverter.ToUInt32(read.Read(address, 4)) == 0x12345678, "native read-only process identity hash and RPM");
+            read.VerifyImage(); check(read.Version is "pe32" or "pe64" && ReadOnlyGameProcess.Access == 0x1000, "native process identity and static image use limited query rights");
             check(read.Performance()["cpu_total_ms"].Status == "ok", "native limited-query process metrics");
             var performance = read.Performance();
             check(performance["virtual_size_bytes"].Value > 0 && performance["system_commit_limit_bytes"].Value >= performance["system_commit_total_bytes"].Value &&
-                performance["image_pointer_bits"].Value == IntPtr.Size * 8 && performance["large_address_aware"].Value is 0 or 1, "commit, virtual space, architecture and LAA are independently recorded");
+                read.StaticImage()["image_pointer_bits"].Value == IntPtr.Size * 8 && read.StaticImage()["large_address_aware"].Value is 0 or 1, "commit, virtual space, architecture and LAA are independently recorded");
             var rejected = false; try { using var wrong = new ReadOnlyGameProcess(child.Id, Environment.ProcessPath!, 1); } catch (InvalidDataException) { rejected = true; }
             check(rejected, "PID creation mismatch rejected");
             rejected = false; try { using var wrong = new ReadOnlyGameProcess(child.Id, Path.Combine(temp, "wrong.exe")); } catch (InvalidDataException) { rejected = true; }
@@ -216,7 +157,7 @@ internal static class DiagnosticChecks
         var client = Path.Combine(temp, "native-game-fixture"); Directory.CreateDirectory(client);
         foreach (var file in Directory.GetFiles(AppContext.BaseDirectory)) File.Copy(file, Path.Combine(client, Path.GetFileName(file)));
         var executable = Path.Combine(client, "DNF.exe"); File.Copy(Environment.ProcessPath!, executable);
-        Process Start() => Process.Start(new ProcessStartInfo(executable) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardInput = true, ArgumentList = { "--diagnostic-memory-child" } })!;
+        Process Start() => Process.Start(new ProcessStartInfo(executable) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardInput = true, ArgumentList = { "--diagnostic-process-child" } })!;
         using var a = Start(); using var b = Start();
         try {
             await a.StandardOutput.ReadLineAsync(); await b.StandardOutput.ReadLineAsync();
@@ -253,20 +194,8 @@ internal static class DiagnosticChecks
             }
         } finally { foreach (var p in new[] { a, b }) if (!p.HasExited) { p.StandardInput.WriteLine("exit"); await p.WaitForExitAsync(); } }
     }
-    internal static void MemoryChild(bool at5t = false)
+    internal static void ProcessChild()
     {
-        if (at5t) {
-            var regions = new HashSet<uint>();
-            foreach (var (start, data) in Fixture().Blocks) {
-                var aligned = start & 0xffff0000;
-                if (regions.Add(aligned) && VirtualAlloc((nint)(long)aligned, 65536, 0x3000, 4) == 0) throw new Exception("native AT5T fixture allocation");
-                Marshal.Copy(data, 0, (nint)(long)start, data.Length);
-            }
-        }
-        var block = VirtualAlloc((nint)0x20000000, 65536, 0x3000, 4);
-        if (block == 0) throw new Exception("native fixture allocation");
-        Marshal.WriteInt32(block, 0x12345678); Console.WriteLine(block.ToInt64()); Console.ReadLine();
-        Environment.Exit(259);
+        Console.WriteLine("ready"); Console.ReadLine(); Environment.Exit(259);
     }
-    [DllImport("kernel32.dll")] private static extern nint VirtualAlloc(nint address, nuint bytes, uint allocation, uint protection);
 }

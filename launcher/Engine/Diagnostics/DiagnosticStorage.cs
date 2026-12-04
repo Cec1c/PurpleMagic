@@ -108,7 +108,7 @@ internal sealed class DiagnosticStorage
     private static byte[] Envelope(string type, DiagnosticLogIndex index)
     {
         if (index.Summary.Context is { } context) index = index with { Summary = index.Summary with { Context = DiagnosticContextPolicy.Project(context) } };
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(new DiagnosticLogEnvelope(type, index.SchemaVersion, LauncherEngine.VersionText, At5tModule.ModuleVersion, index), DiagnosticJson.Default.DiagnosticLogEnvelope);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new DiagnosticLogEnvelope(type, index.SchemaVersion, LauncherEngine.VersionText, "generic-1", index), DiagnosticJson.Default.DiagnosticLogEnvelope);
         using var parsed = JsonDocument.Parse(bytes);
         DiagnosticContextPolicy.CheckJson(parsed.RootElement);
         return [.. bytes, 10];
