@@ -1,10 +1,12 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace ServerS5A3;
 
 public sealed record DiagnosticGrant(int Version, string Correlation_id, string Read_token, string Expires_utc);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ContextValue(string? Value, string Status, string Reason);
 public sealed record ContextSnapshot(string Correlation_id, string Server_instance, ulong Connection_generation,
     string Observed_at, string Source, string Status, Dictionary<string, ContextValue> Fields);
@@ -21,6 +23,7 @@ public sealed class DiagnosticContextApi(PlayerProfile profile, DiagnosticGrant 
         using var request = new HttpRequestMessage(HttpMethod.Post, profile.ApiUrl + "/api/diagnostics/context") {
             Content = JsonContent.Create(new ContextRequest(grant.Read_token, grant.Correlation_id, after), CoreJson.Default.ContextRequest)
         };
+        request.Headers.Add("X-PM-Diagnostics-Capabilities", "context-v2");
         using var response = await api.Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation);
         if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
             throw new ContextUnavailableException();

@@ -674,6 +674,336 @@
                   "pattern": "^[a-zA-Z0-9_]*$"
                 }
               }
+            },
+            "town_return_req_msg_id": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "status",
+                "reason"
+              ],
+              "properties": {
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                },
+                "status": {
+                  "enum": [
+                    "current",
+                    "last_known",
+                    "unavailable"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[a-zA-Z0-9_]*$"
+                }
+              }
+            },
+            "party_udp_advertised_port": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "status",
+                "reason"
+              ],
+              "properties": {
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                },
+                "status": {
+                  "enum": [
+                    "current",
+                    "last_known",
+                    "unavailable"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[a-zA-Z0-9_]*$"
+                }
+              }
+            },
+            "party_udp_forwarded_pkts": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "status",
+                "reason"
+              ],
+              "properties": {
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                },
+                "status": {
+                  "enum": [
+                    "current",
+                    "last_known",
+                    "unavailable"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[a-zA-Z0-9_]*$"
+                }
+              }
+            },
+            "party_udp_received_pkts": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "status",
+                "reason"
+              ],
+              "properties": {
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                },
+                "status": {
+                  "enum": [
+                    "current",
+                    "last_known",
+                    "unavailable"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[a-zA-Z0-9_]*$"
+                }
+              }
+            },
+            "party_udp_rejected_source": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "status",
+                "reason"
+              ],
+              "properties": {
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                },
+                "status": {
+                  "enum": [
+                    "current",
+                    "last_known",
+                    "unavailable"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[a-zA-Z0-9_]*$"
+                }
+              }
+            },
+            "party_udp_unlearned_peer": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "status",
+                "reason"
+              ],
+              "properties": {
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                },
+                "status": {
+                  "enum": [
+                    "current",
+                    "last_known",
+                    "unavailable"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[a-zA-Z0-9_]*$"
+                }
+              }
+            },
+            "town_return_pending": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "status",
+                "reason"
+              ],
+              "properties": {
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                },
+                "status": {
+                  "enum": [
+                    "current",
+                    "last_known",
+                    "unavailable"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[a-zA-Z0-9_]*$"
+                }
+              }
+            },
+            "town_scene_tail_deferred": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "status",
+                "reason"
+              ],
+              "properties": {
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                },
+                "status": {
+                  "enum": [
+                    "current",
+                    "last_known",
+                    "unavailable"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[a-zA-Z0-9_]*$"
+                }
+              }
+            },
+            "party_udp_relay_ready": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "status",
+                "reason"
+              ],
+              "properties": {
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                },
+                "status": {
+                  "enum": [
+                    "current",
+                    "last_known",
+                    "unavailable"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[a-zA-Z0-9_]*$"
+                }
+              }
+            },
+            "party_udp_learned": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "status",
+                "reason"
+              ],
+              "properties": {
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                },
+                "status": {
+                  "enum": [
+                    "current",
+                    "last_known",
+                    "unavailable"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[a-zA-Z0-9_]*$"
+                }
+              }
+            },
+            "party_udp_mode": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "status",
+                "reason"
+              ],
+              "properties": {
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                },
+                "status": {
+                  "enum": [
+                    "current",
+                    "last_known",
+                    "unavailable"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[a-zA-Z0-9_]*$"
+                }
+              }
             }
           }
         },
@@ -710,6 +1040,17 @@
               "type": "string"
             }
           }
+        },
+        "unknown_field_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "event_kind": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-z0-9_]{1,48}$"
         }
       }
     }

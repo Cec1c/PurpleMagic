@@ -105,11 +105,18 @@ internal sealed class DiagnosticStorage
                 r.Summary.EndReason, new FileInfo(FileFor(r.Summary.SessionId)).Length, r.Summary.Categories))];
         }
     }
-    private static byte[] Envelope(string type, DiagnosticLogIndex index) =>
-        [.. JsonSerializer.SerializeToUtf8Bytes(new DiagnosticLogEnvelope(type, index.SchemaVersion, LauncherEngine.VersionText, At5tModule.ModuleVersion, index), DiagnosticJson.Default.DiagnosticLogEnvelope), 10];
+    private static byte[] Envelope(string type, DiagnosticLogIndex index)
+    {
+        if (index.Summary.Context is { } context) index = index with { Summary = index.Summary with { Context = DiagnosticContextPolicy.Project(context) } };
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new DiagnosticLogEnvelope(type, index.SchemaVersion, LauncherEngine.VersionText, At5tModule.ModuleVersion, index), DiagnosticJson.Default.DiagnosticLogEnvelope);
+        using var parsed = JsonDocument.Parse(bytes);
+        DiagnosticContextPolicy.CheckJson(parsed.RootElement);
+        return [.. bytes, 10];
+    }
     public void Save(DiagnosticSave job)
     {
         lock (gate) {
+            if (job.Summary.Context is { } context) job = job with { Summary = job.Summary with { Context = DiagnosticContextPolicy.Project(context) } };
             EnsureRoot(); var id = job.Summary.SessionId; var previous = ReadIndex(id);
             if (previous is not null && previous.SchemaVersion != 5) throw new InvalidDataException("旧格式日志已封存，请使用新日志编号。");
             var rows = previous is null ? Indexes() : [];
@@ -128,9 +135,13 @@ internal sealed class DiagnosticStorage
                 if (record.SessionId != id) throw new InvalidDataException("日志会话不匹配。");
                 if (record.RecordVersion != 4) throw new InvalidDataException("日志记录版本不匹配。");
                 if (record.Sequence <= lastSeq) continue;
+                if (record.Context is { } recordContext) record = record with { Context = DiagnosticContextPolicy.Project(recordContext) };
+                var safeBytes = JsonSerializer.SerializeToUtf8Bytes(record, DiagnosticJson.Default.DiagnosticRecord);
+                using var checkedRecord = JsonDocument.Parse(safeBytes);
+                DiagnosticContextPolicy.CheckJson(checkedRecord.RootElement);
                 lastSeq = record.Sequence;
-                pending.Add((line.Bytes, record.Sequence, record.MonotonicMs));
-                pendingBytes += line.Bytes.Length;
+                pending.Add(([.. safeBytes, 10], record.Sequence, record.MonotonicMs));
+                pendingBytes += safeBytes.Length + 1;
             }
             var estimatedSize = (index.Bytes == 0 ? Envelope("log_header", index).Length : index.Bytes) + pendingBytes;
             if (estimatedSize > RollTrigger) needRoll = true;
@@ -225,6 +236,7 @@ internal sealed class DiagnosticStorage
                 var raw = Encoding.UTF8.GetBytes(line + "\n");
                 if (bytes + raw.Length > index.Bytes) break;
                 using var parsed = JsonDocument.Parse(line);
+                DiagnosticContextPolicy.CheckJson(parsed.RootElement);
                 dest.Write(raw, 0, raw.Length); bytes += raw.Length;
                 if (bytes == index.Bytes) break;
             }
@@ -257,6 +269,7 @@ internal sealed class DiagnosticStorage
                         var raw = Encoding.UTF8.GetBytes(line + "\n");
                         if (bytes + raw.Length > index.Bytes) break;
                         using var parsed = JsonDocument.Parse(line);
+                        DiagnosticContextPolicy.CheckJson(parsed.RootElement);
                         dest.Write(raw); bytes += raw.Length;
                         if (bytes == index.Bytes) break;
                     }
