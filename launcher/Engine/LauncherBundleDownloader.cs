@@ -63,7 +63,7 @@ public sealed class LauncherBundleDownloader : IDisposable
         var url = ValidateRelease(release);
         var cache = Path.GetFullPath(cacheDirectory);
         SafeFiles.NoLinks(cache); Directory.CreateDirectory(cache);
-        var key = release.Sha256.ToLowerInvariant() + "-" + release.Size.ToString(CultureInfo.InvariantCulture);
+        var key = release.Sha256[..16].ToLowerInvariant() + "-" + release.Size.ToString(CultureInfo.InvariantCulture);
         var complete = Path.Combine(cache, key + ".zip");
         var partial = Path.Combine(cache, key + ".part");
         var lockPath = Path.Combine(cache, key + ".lock");

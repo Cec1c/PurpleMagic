@@ -27,7 +27,7 @@ public partial class PortableJson : JsonSerializerContext { }
 
 public static class PortableCache
 {
-    public const string Marker = "DNF90-Flutter-bundle-v1";
+    public const string Marker = LauncherPaths.BundleMarker;
     public const string Product = "DNF90-Portable-v1";
     private const long MaxSize = 500L << 20;
 

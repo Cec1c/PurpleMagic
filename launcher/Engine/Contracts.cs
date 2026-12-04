@@ -43,6 +43,8 @@ public sealed record BundleOutcome(string Version, bool Succeeded, string Reason
 {
     public string Stage { get; init; } = "";
     public int NativeError { get; init; }
+    public int? ExitCode { get; init; }
+    public string Detail { get; init; } = "";
     public string FailedAtUtc { get; init; } = "";
 }
 

@@ -91,7 +91,16 @@ internal static class LauncherBundleDownloadChecks
         }
 
         cache = Cache(); Directory.CreateDirectory(cache);
-        var finishedPartial = Path.Combine(cache, hash + "-" + bytes.Length + ".part"); File.WriteAllBytes(finishedPartial, bytes);
+        var longInstall = Path.Combine(temp, new string('l', Math.Max(1, 139 - temp.Length)));
+        var longCache = Path.Combine(longInstall, ".purplemagic", "state", "anticheat", "bundle-downloads");
+        using (var client = Client(Payload)) {
+            var path = await client.Download(release, longCache, null, default);
+            check(longInstall.Length == 140 && path.Length < 240 && Path.GetFileName(path) == hash[..16] + "-" + bytes.Length + ".zip", "140 character legacy root uses bounded bundle cache names");
+            check(await SafeFiles.Matches(path, bytes.Length, hash), "short bundle key still validates full SHA256 and size");
+            var differentDigest = hash[..16] + new string(hash[16] == 'a' ? 'b' : 'a', 48);
+            await Reject(() => client.Download(release with { Sha256 = differentDigest, Url = root.ApiUrl + LauncherBuild.ChannelPath + "bundles/" + differentDigest + ".zip" }, longCache, null, default), "same short prefix cannot reuse a different full digest");
+        }
+        var finishedPartial = Path.Combine(cache, hash[..16] + "-" + bytes.Length + ".part"); File.WriteAllBytes(finishedPartial, bytes);
         using (var client = Client(_ => throw new Exception("complete prefix should not contact network")))
             check(File.ReadAllBytes(await client.Download(release, cache, null, default)).SequenceEqual(bytes) && !File.Exists(finishedPartial),
                 "fully written app prefix is verified and promoted after process interruption");

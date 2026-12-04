@@ -8,7 +8,7 @@ namespace Dnf90.Launcher;
 
 public static class BundleInstaller
 {
-    public const string Marker = "DNF90-Flutter-bundle-v1";
+    public const string Marker = LauncherPaths.BundleMarker;
     internal static string OutcomeFile(string root) => Path.Combine(root, ".launcher-update-result.json");
     internal static string? PreviousFailure(string root)
     {
@@ -21,10 +21,12 @@ public static class BundleInstaller
             "disk-full" => "磁盘空间不足",
             "files-in-use" => "旧版未记录具体原因的文件操作失败",
             "io-error" => "文件操作失败",
-            _ => "新登录器启动检查失败"
+            _ => "新登录器启动检查未就绪"
         };
         var code = outcome.NativeError == 0 ? "" : $"（Windows 错误 {outcome.NativeError}）";
-        return $"上次登录器更新失败：{detail}{code}，已保留旧版。点击“更新登录器”重试。";
+        var safeDetail = StartupFailure.Parse(StartupFailure.Prefix + outcome.Detail);
+        var startup = safeDetail == "" ? "" : "（" + safeDetail + "）";
+        return $"上次登录器更新失败：{detail}{code}{startup}，已保留旧版。点击“更新登录器”重试。";
     }
     internal static BundleOutcome? ReadOutcome(string root)
     {
@@ -35,7 +37,33 @@ public static class BundleInstaller
     }
     internal static bool SuppressAutomaticRetry(BundleOutcome? prior, string targetVersion) =>
         prior is { Succeeded: false } && prior.Reason == "startup-failed" && prior.Version == targetVersion;
-    internal static int NativeError(Exception error) => error is Win32Exception native ? native.NativeErrorCode : error.HResult & 0xffff;
+    internal static int NativeError(Exception error) => error is Win32Exception native ? native.NativeErrorCode :
+        (error is IOException or UnauthorizedAccessException) && (error.HResult & unchecked((int)0xffff0000)) == unchecked((int)0x80070000) ? error.HResult & 0xffff : 0;
+    internal static async Task<string> CaptureStartupFailure(StreamReader reader)
+    {
+        var line = new System.Text.StringBuilder(256);
+        var buffer = new char[256];
+        var examined = 0;
+        var tooLong = false;
+        var summary = "";
+        try {
+            int read;
+            while ((read = await reader.ReadAsync(buffer)) != 0) {
+                // Flutter can write a renderer notice before Dart's safe line.
+                // Inspect only a bounded prefix, accept the fixed vocabulary,
+                // and continue draining all remaining output without retaining it.
+                for (var i = 0; i < read && examined < 8192 && summary == ""; i++) {
+                    examined++;
+                    if (buffer[i] is '\r' or '\n') {
+                        if (!tooLong) summary = StartupFailure.Parse(line.ToString());
+                        line.Clear(); tooLong = false;
+                    } else if (line.Length == 256) tooLong = true;
+                    else if (!tooLong) line.Append(buffer[i]);
+                }
+            }
+        } catch (Exception error) when (error is IOException or ObjectDisposedException) { return ""; }
+        return summary != "" ? summary : examined < 8192 && !tooLong ? StartupFailure.Parse(line.ToString()) : "";
+    }
     internal static string FailureReason(Exception error) => NativeError(error) switch
     {
         32 or 33 when error is IOException or Win32Exception => "sharing-violation",
@@ -45,9 +73,9 @@ public static class BundleInstaller
         _ when error is IOException => "io-error",
         _ => "startup-failed"
     };
-    private static void Outcome(BundleJob job, string version, Exception? error, string stage) =>
+    private static void Outcome(BundleJob job, string version, Exception? error, string stage, int? exitCode = null, string detail = "") =>
         SafeFiles.Atomic(OutcomeFile(job.InstallRoot), JsonSerializer.SerializeToUtf8Bytes(new BundleOutcome(version, error is null, error is null ? "" : FailureReason(error))
-        { Stage = stage, NativeError = error is null ? 0 : NativeError(error), FailedAtUtc = error is null ? "" : DateTimeOffset.UtcNow.ToString("O") }, WireJson.Default.BundleOutcome));
+        { Stage = stage, NativeError = error is null ? 0 : NativeError(error), ExitCode = exitCode, Detail = detail, FailedAtUtc = error is null ? "" : DateTimeOffset.UtcNow.ToString("O") }, WireJson.Default.BundleOutcome));
     public static void ValidateRoot(string root)
     {
         SafeFiles.NoLinks(root);
@@ -116,6 +144,9 @@ public static class BundleInstaller
         using var gate = new FileStream(Path.Combine(job.InstallRoot, ".launcher-install.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         if (File.Exists(Path.Combine(job.InstallRoot, ".launcher-update.json"))) Recover(job.InstallRoot);
         Process? launched = null;
+        int? candidateExitCode = null;
+        var candidateDetail = "";
+        Task<string>? candidateStderr = null;
         var stage = "exclusive-check";
         try
         {
@@ -131,15 +162,19 @@ public static class BundleInstaller
             MoveDirectory(next, Path.Combine(job.InstallRoot, "app")); job = job with { Phase = "candidate-installed" }; Save(job);
             SafeFiles.NoLinks(OutcomeFile(job.InstallRoot)); File.Delete(OutcomeFile(job.InstallRoot));
             var health = Path.Combine(job.Work, "ready");
-            var start = new ProcessStartInfo(Path.Combine(job.InstallRoot, "app", "DNF90.exe")) { UseShellExecute = false, WorkingDirectory = Path.Combine(job.InstallRoot, "app") };
+            var start = new ProcessStartInfo(Path.Combine(job.InstallRoot, "app", "DNF90.exe")) { UseShellExecute = false, RedirectStandardError = true, WorkingDirectory = Path.Combine(job.InstallRoot, "app") };
             start.ArgumentList.Add("--update-health"); start.ArgumentList.Add(health);
             stage = "start-new-app";
             launched = Process.Start(start);
+            if (launched is not null) candidateStderr = CaptureStartupFailure(launched.StandardError);
             stage = "wait-for-health";
             for (var i = 0; i < 600; i++)
             {
                 if (File.Exists(health)) { Save(job with { Phase = "healthy" }); Outcome(job, release.Version, null, "healthy"); File.Delete(Path.Combine(job.InstallRoot, ".launcher-update.json")); return 0; }
-                if (launched is null || launched.HasExited) break;
+                if (launched is null || launched.HasExited) {
+                    candidateExitCode = launched?.ExitCode;
+                    break;
+                }
                 await Task.Delay(100);
             }
             throw new InvalidOperationException("新登录器未返回就绪回执。");
@@ -148,8 +183,12 @@ public static class BundleInstaller
         {
             // Only this replacement UI may be terminated. No game processes are touched.
             if (launched is not null) await BundleProcesses.StopLaunched(launched);
+            if (candidateStderr is not null) {
+                try { candidateDetail = await candidateStderr.WaitAsync(TimeSpan.FromSeconds(2)); }
+                catch (TimeoutException) { }
+            }
             Recover(job.InstallRoot);
-            Outcome(job, release.Version, error, stage);
+            Outcome(job, release.Version, error, stage, candidateExitCode, candidateDetail);
             var fallback = new ProcessStartInfo(Path.Combine(job.InstallRoot, "app", "DNF90.exe")) { UseShellExecute = false, WorkingDirectory = Path.Combine(job.InstallRoot, "app") };
             // Only this fallback launch suppresses automatic retry. A later fresh
             // launch can retry a transient file failure without an endless loop.
