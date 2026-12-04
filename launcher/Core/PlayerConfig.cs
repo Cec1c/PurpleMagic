@@ -7,6 +7,11 @@ namespace ServerS5A3;
 public sealed record PlayerProfile(string ApiUrl, string CertificateSha256, string UpdatePublicKey,
     string SettingsUrl, string GameHost, int BootstrapPort, string ExeSha256, string PvfSha256, string DefaultClientDirectory)
 {
+    private readonly string[] allowedCloudDownloadHosts = [];
+    public string[] AllowedCloudDownloadHosts { get => allowedCloudDownloadHosts; init => allowedCloudDownloadHosts = value ?? []; }
+    public void ValidateCloudDownloadHosts() => CloudHostPolicy.Validate(AllowedCloudDownloadHosts);
+    public string[] EffectiveCloudDownloadHosts(PlayerProfile? published = null) =>
+        CloudHostPolicy.Validate(AllowedCloudDownloadHosts).Union(CloudHostPolicy.Validate(published?.AllowedCloudDownloadHosts), StringComparer.Ordinal).ToArray();
     private readonly string downloadTransportPolicy = "";
     public string DownloadTransportPolicy { get => downloadTransportPolicy; init => downloadTransportPolicy = value ?? ""; }
     public void ValidateDownloadTransportPolicy()

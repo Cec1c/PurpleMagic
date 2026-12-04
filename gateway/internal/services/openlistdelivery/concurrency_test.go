@@ -20,7 +20,7 @@ func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f
 func concurrentFixture(t *testing.T) *Resolver {
 	t.Helper()
 	dir := t.TempDir()
-	cfg := Config{"http://127.0.0.1:1", filepath.Join(dir, "token"), filepath.Join(dir, "registry")}
+	cfg := Config{Endpoint: "http://127.0.0.1:1", TokenFile: filepath.Join(dir, "token"), ArtifactsFile: filepath.Join(dir, "registry")}
 	os.WriteFile(cfg.TokenFile, []byte("isolated-token"), 0600)
 	artifacts := map[string]Artifact{}
 	for _, letter := range []string{"a", "b", "c"} {

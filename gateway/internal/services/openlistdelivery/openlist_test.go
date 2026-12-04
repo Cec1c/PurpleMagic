@@ -35,7 +35,7 @@ func TestRegisteredTianyiDelivery(t *testing.T) {
 	os.WriteFile(token, []byte("private-fixture"), 0600)
 	b, _ := json.Marshal(map[string]Artifact{hash: {"/release/" + hash + ".zip", 123}})
 	os.WriteFile(registry, b, 0600)
-	cfg := Config{srv.URL, token, registry}
+	cfg := Config{Endpoint: srv.URL, TokenFile: token, ArtifactsFile: registry}
 	r, e := New(cfg)
 	if e != nil {
 		t.Fatal(e)

@@ -213,12 +213,16 @@ func (h *Hub) adminHandler(identity func(*http.Request) (string, session, bool))
 			h.uploadBundle(w, r)
 		case r.Method == "POST" && (r.URL.Path == "/admin/api/logout" || r.URL.Path == "/api/auth/logout"):
 			h.logout(w, r, id)
+		case r.Method == "POST" && r.URL.Path == "/admin/api/cloud-probe":
+			h.probeCloud(w, r)
+		case r.Method == "PUT" && r.URL.Path == "/admin/api/cloud-hosts":
+			h.publishCloudHosts(w, r)
 		case r.Method == "PUT" && r.URL.Path == "/admin/api/connection":
 			h.publishConnection(w, r)
 		case r.Method == "GET" && r.URL.Path == "/admin/api/state":
 			h.mu.Lock()
 			defer h.mu.Unlock()
-			reply(w, 200, map[string]any{"csrf": s.CSRF, "expires": s.Expires, "sources": h.state.Sources, "published": h.state.Published, "gmConfigured": h.cfg.GMUpstream != "", "newsRevision": h.archiveRevision(), "newsManager": true, "newsTotal": len(h.newsEntries()), "connectionRevision": connectionRevision(h.state.Published.Profile)})
+			reply(w, 200, map[string]any{"csrf": s.CSRF, "expires": s.Expires, "sources": h.state.Sources, "published": h.state.Published, "gmConfigured": h.cfg.GMUpstream != "", "newsRevision": h.archiveRevision(), "newsManager": true, "newsTotal": len(h.newsEntries()), "cloudDeliveryV2": true, "cloudHostsRevision": cloudHostsRevision(h.state.Published.Profile), "connectionRevision": connectionRevision(h.state.Published.Profile)})
 		case r.Method == "PUT" && r.URL.Path == "/admin/api/source":
 			var source Source
 			if e := readBody(w, r, &source); e != nil {

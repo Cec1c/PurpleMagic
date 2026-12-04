@@ -74,6 +74,7 @@ try
     await CrashDiagnosticsChecks.Consent(temp, root, Check);
     LocalDataRootChecks.Run(temp, Check);
     await ClientDirectoryChecks.Run(temp, root, Check);
+    await CloudHostChecks.Run(temp, Check);
     await LauncherBundleDownloadChecks.Run(temp, root, Check);
     await ContentDirectDownloadChecks.Run(temp, root, Check);
     await GameConfigurationChecks.Run(temp, root, Check, RejectAsync);

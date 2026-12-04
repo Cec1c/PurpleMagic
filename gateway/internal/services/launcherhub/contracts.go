@@ -26,37 +26,42 @@ const Product = "DNF90-Flutter"
 const MaxManifest = 8 << 20
 
 type Config struct {
-	PublicPrefix     string                   `json:"public_prefix,omitempty"`
-	OpenList         *openlistdelivery.Config `json:"openlist_delivery,omitempty"`
-	Baidu            *baidudelivery.Config    `json:"baidu_delivery,omitempty"`
-	AdminListen      string                   `json:"admin_listen"`
-	AdminTokenSHA256 string                   `json:"admin_token_sha256"`
-	DataDir          string                   `json:"data_dir"`
-	SigningKeyFile   string                   `json:"signing_key_file"`
-	ProfileFile      string                   `json:"profile_file"`
-	GMUpstream       string                   `json:"gm_upstream,omitempty"`
-	GMPassword       string                   `json:"gm_password,omitempty"`
+	LegacyBundleBridge *LegacyBundleBridgeConfig `json:"legacy_bundle_bridge,omitempty"`
+	PublicPrefix       string                    `json:"public_prefix,omitempty"`
+	OpenList           *openlistdelivery.Config  `json:"openlist_delivery,omitempty"`
+	Baidu              *baidudelivery.Config     `json:"baidu_delivery,omitempty"`
+	AdminListen        string                    `json:"admin_listen"`
+	AdminTokenSHA256   string                    `json:"admin_token_sha256"`
+	DataDir            string                    `json:"data_dir"`
+	SigningKeyFile     string                    `json:"signing_key_file"`
+	ProfileFile        string                    `json:"profile_file"`
+	GMUpstream         string                    `json:"gm_upstream,omitempty"`
+	GMPassword         string                    `json:"gm_password,omitempty"`
 }
 type Profile struct {
-	DownloadTransportPolicy string   `json:"DownloadTransportPolicy,omitempty"`
-	EnableQQBinding         bool     `json:"EnableQQBinding,omitempty"`
-	RequireQQBinding        bool     `json:"RequireQQBinding,omitempty"`
-	ApiURL                  string   `json:"ApiUrl"`
-	CertificateSHA256       string   `json:"CertificateSha256"`
-	UpdatePublicKey         string   `json:"UpdatePublicKey"`
-	SettingsURL             string   `json:"SettingsUrl"`
-	GameHost                string   `json:"GameHost"`
-	BootstrapPort           int      `json:"BootstrapPort"`
-	ExeSHA256               string   `json:"ExeSha256"`
-	PvfSHA256               string   `json:"PvfSha256"`
-	DefaultClientDirectory  string   `json:"DefaultClientDirectory"`
-	ChannelHistory          *History `json:"ChannelHistory,omitempty"`
-	ChannelServerID         int      `json:"ChannelServerId,omitempty"`
-	PreviousChannelServerID *int     `json:"PreviousChannelServerId,omitempty"`
-	MinimumLauncherVersion  string   `json:"MinimumLauncherVersion,omitempty"`
+	AllowedCloudDownloadHosts []string `json:"AllowedCloudDownloadHosts,omitempty"`
+	DownloadTransportPolicy   string   `json:"DownloadTransportPolicy,omitempty"`
+	EnableQQBinding           bool     `json:"EnableQQBinding,omitempty"`
+	RequireQQBinding          bool     `json:"RequireQQBinding,omitempty"`
+	ApiURL                    string   `json:"ApiUrl"`
+	CertificateSHA256         string   `json:"CertificateSha256"`
+	UpdatePublicKey           string   `json:"UpdatePublicKey"`
+	SettingsURL               string   `json:"SettingsUrl"`
+	GameHost                  string   `json:"GameHost"`
+	BootstrapPort             int      `json:"BootstrapPort"`
+	ExeSHA256                 string   `json:"ExeSha256"`
+	PvfSHA256                 string   `json:"PvfSha256"`
+	DefaultClientDirectory    string   `json:"DefaultClientDirectory"`
+	ChannelHistory            *History `json:"ChannelHistory,omitempty"`
+	ChannelServerID           int      `json:"ChannelServerId,omitempty"`
+	PreviousChannelServerID   *int     `json:"PreviousChannelServerId,omitempty"`
+	MinimumLauncherVersion    string   `json:"MinimumLauncherVersion,omitempty"`
 }
 
 func (p Profile) validateDirectory() error {
+	if _, err := openlistdelivery.ValidateHostPatterns(p.AllowedCloudDownloadHosts); err != nil {
+		return err
+	}
 	switch p.DownloadTransportPolicy {
 	case "", "direct-or-cloud", "cloud-only":
 	default:

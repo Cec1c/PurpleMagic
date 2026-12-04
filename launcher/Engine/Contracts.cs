@@ -83,6 +83,8 @@ public static class Trust
         _ = GameContract.Arguments("de509f65000000000000000000000000", b.Profile.GameHost, b.Profile.BootstrapPort);
         root.ValidateDownloadTransportPolicy();
         b.Profile.ValidateDownloadTransportPolicy();
+        root.ValidateCloudDownloadHosts();
+        b.Profile.ValidateCloudDownloadHosts();
         ChannelProbe.ValidateConfiguration(b.Profile);
         b.Profile.AntiCheat?.Validate();
         if (!string.IsNullOrEmpty(b.Profile.MinimumLauncherVersion) &&
