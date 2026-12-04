@@ -17,11 +17,12 @@ namespace Dnf90.Launcher;
 
 public sealed class LauncherEngine : IDisposable
 {
-    public const string VersionText = "1.2.0";
+    public const string VersionText = "1.2.1";
     public const string ContentCapabilitiesHeader = "X-DNF90-Content-Capabilities";
     public const string ContentCapabilities = "native-plugins-v1";
     private readonly PlayerProfile root;
     private readonly string stateRoot;
+    private readonly string locationWarnings;
     private readonly string? previousUpdateFailure;
     private readonly BundleOutcome? previousUpdateOutcome;
     private readonly SemaphoreSlim operation = new(1, 1);
@@ -51,6 +52,7 @@ public sealed class LauncherEngine : IDisposable
     private PlayerProfile Profile => bootstrap?.Profile ?? root;
     public LauncherEngine(PlayerProfile trusted, string dataDirectory)
     {
+        locationWarnings = LauncherPaths.ResolveFromAppDirectory(AppContext.BaseDirectory, LauncherBuild.Flavor).Warnings;
         root = trusted; stateRoot = dataDirectory; SafeFiles.NoLinks(stateRoot); Directory.CreateDirectory(stateRoot);
         root.ValidateDownloadTransportPolicy();
         root.ValidateCloudDownloadHosts();
@@ -89,12 +91,13 @@ public sealed class LauncherEngine : IDisposable
                     : clientDirectoryValid
                         ? "客户端目录已就绪。"
                         : ClientDirectoryDiscovery.DescribeInvalid(ClientDirectoryDiscovery.Resolve(preferences.ClientDirectory)));
-        Emit("ready", startupMessage + " " + LauncherPaths.ResolveFromAppDirectory(AppContext.BaseDirectory, LauncherBuild.Flavor).Warnings +
+        Emit("ready", startupMessage +
             (clientDirectoryValid ? " " + ClientDirectoryDiscovery.Warnings(preferences.ClientDirectory) : ""));
     }
     private void Emit(string phase, string message, long current = 0, long total = 0)
     {
         var busy = phase is "checking" or "downloading" or "installing" or "logging-in" or "resetting";
+        if (phase is "ready" or "error" && locationWarnings != "") message += " " + locationWarnings;
         State = new(phase, message, total == 0 ? 0 : Math.Clamp((double)current / total, 0, 1), current, total,
             !busy && phase != "paused" && plan.Length == 0 && clientDirectoryValid && SupportsContent(Profile), plan.Length != 0,
             bootstrap?.Launcher is { } b && b.BuildFlavor == LauncherBuild.Flavor && System.Version.Parse(b.Version) > System.Version.Parse(VersionText),

@@ -10,6 +10,7 @@ public sealed record LauncherPaths(string LauncherRoot, string InstallRoot, stri
     string StateRoot, string? PortableCacheRoot, bool IsLegacyAppDataInstall)
 {
     public const string DataDirectoryName = ".purplemagic";
+    public const string BundleMarker = "DNF90-Flutter-bundle-v1";
     public const string LegacyWarning = "当前由旧版单文件入口启动，运行文件仍在旧缓存目录；请下载新版 PurpleMagic.exe 替换外层文件，即可将运行文件与设置统一保存到客户端所在目录。";
 
     public static LauncherPaths ResolveFromAppDirectory(string appDirectory, string flavor = "standard")
@@ -34,7 +35,13 @@ public sealed record LauncherPaths(string LauncherRoot, string InstallRoot, stri
                 cache = channel;
             } else {
                 root = install;
-                legacy = true;
+                var identity = Path.Combine(install, "launcher.id");
+                SafeFiles.NoLinks(identity);
+                var portable = flavor == "anticheat" ? runtime : channel;
+                legacy = install != app && IsSlot(Path.GetFileName(install)) &&
+                    portable is not null && Path.GetFileName(portable).Equals("portable", StringComparison.OrdinalIgnoreCase) &&
+                    (flavor == "standard" || channel is not null && Path.GetFileName(channel).Equals("anticheat", StringComparison.OrdinalIgnoreCase)) &&
+                    HasLegacyBundleIdentity(identity);
             }
         } else if (File.Exists(Path.Combine(install, "launcher.id"))) root = install;
         var dataRoot = Path.Combine(root, DataDirectoryName);
@@ -42,6 +49,20 @@ public sealed record LauncherPaths(string LauncherRoot, string InstallRoot, stri
     }
 
     public static bool IsSlot(string name) => name.Length is 16 or 64 && name.All(char.IsAsciiHexDigit);
+    private static bool HasLegacyBundleIdentity(string path)
+    {
+        if (!File.Exists(path)) return false;
+        SafeFiles.NoLinks(path);
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var marker = Encoding.UTF8.GetBytes(BundleMarker);
+        if (stream.Length < marker.Length || stream.Length > marker.Length + 2) return false;
+        Span<byte> bytes = stackalloc byte[marker.Length + 2];
+        var length = (int)stream.Length;
+        stream.ReadExactly(bytes[..length]);
+        if (stream.ReadByte() != -1 || !bytes[..marker.Length].SequenceEqual(marker)) return false;
+        var suffix = bytes[marker.Length..length];
+        return suffix.Length == 0 || suffix.SequenceEqual("\n"u8) || suffix.SequenceEqual("\r\n"u8);
+    }
     public string Warnings => (IsLegacyAppDataInstall ? LegacyWarning + " " : "") +
         (RootLocationGuard.IsOneDrive(LauncherRoot) ? "登录器位于 OneDrive 同步目录，.purplemagic 也会被同步占用，建议移至本机非同步目录。 " : "") +
         (LauncherRoot.Length > 115 ? "登录器路径较长，部分提权组件仍受路径长度限制，建议移至较短目录。" : "");
@@ -65,7 +86,7 @@ public static class RootLocationGuard
 
     // Called before any launcher-owned state/extraction. The test override only
     // permits temporary/system test roots; archive names and ownership still fail closed.
-    public static string Validate(string launcherRoot, bool allowTempRoot, long minFreeBytes)
+    public static string Validate(string launcherRoot, bool allowTempRoot, long minFreeBytes, bool allowLegacyLongPath = false)
     {
         if (launcherRoot.StartsWith(@"\\", StringComparison.Ordinal))
             throw new RootLocationException(@"不支持从网络共享路径（\\...）直接运行登录器。请将客户端与登录器复制到本机普通目录（如 D:\Games\DNF）。");
@@ -75,7 +96,7 @@ public static class RootLocationGuard
         if (!allowTempRoot && new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.Windows }
             .Any(folder => Under(root, Environment.GetFolderPath(folder))))
             throw new RootLocationException(@"登录器位于系统受保护目录。请将客户端与登录器整体移到普通可写目录（如 D:\Games\DNF）后重新打开。");
-        if (root.Length > 115 && !LongPathsEnabled)
+        if (root.Length > (allowLegacyLongPath ? 180 : 115) && !LongPathsEnabled)
             throw new RootLocationException($"登录器所在目录路径过长（当前 {root.Length} 个字符），可能导致解压或自更新失败。请移动到较短目录后重新打开。");
         var data = Path.Combine(root, LauncherPaths.DataDirectoryName);
         try {
@@ -116,5 +137,36 @@ public static class RootLocationGuard
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException or InvalidDataException) {
             throw new RootLocationException($"当前目录无法安全写入（Win32 {error.HResult & 0xffff}），可能是链接、只读磁盘或权限限制。本版本需要在当前目录创建 .purplemagic，不再回退到 C 盘。请移至可写位置，或检查目录权限与安全软件。", error);
         }
+    }
+}
+
+// Only these fixed messages may cross the startup stderr/UI boundary. Never
+// forward exception stacks, filesystem paths or arbitrary exception messages.
+public static class StartupFailure
+{
+    public const string Prefix = "PM_STARTUP_ERROR:";
+    public const string Generic = "无法初始化本地状态目录或登录器已在运行。请检查目录权限及运行进程。";
+    private static readonly (string Start, string Summary)[] Known = [
+        ("登录器所在目录路径过长", "登录器所在目录路径过长，请移动到较短目录后重新打开。"),
+        ("不支持从网络共享路径", "不支持从网络共享目录运行登录器，请复制到本机普通目录。"),
+        ("检测到登录器正在压缩包临时目录", "登录器正在临时目录中运行，请先完整解压到本机普通目录。"),
+        ("登录器位于系统受保护目录", "登录器位于系统受保护目录，请移到普通可写目录。"),
+        ("登录器目录不存在", "登录器目录不存在，或本地数据目录被同名文件占用。现有文件已保留。"),
+        ("当前目录所在磁盘", "当前目录所在磁盘空间不足，请清理空间或移至其他磁盘。"),
+        ("本地数据目录正在初始化", "本地数据目录正在初始化，请稍后重试。"),
+        (".purplemagic 已有无法确认归属", "本地数据目录已有无法确认归属的内容，现有文件已保留。"),
+        (".purplemagic 归属标记无效", "本地数据目录归属标记无效，现有文件已保留。"),
+        ("当前目录无法安全写入", "当前目录无法安全写入，请检查链接、目录权限和安全软件，或移至可写位置。")
+    ];
+    public static string Describe(Exception error)
+    {
+        if (error is not RootLocationException) return Generic;
+        return Known.FirstOrDefault(item => error.Message.StartsWith(item.Start, StringComparison.Ordinal)).Summary ?? Generic;
+    }
+    public static string Parse(string line)
+    {
+        if (line.Length > 256 || !line.StartsWith(Prefix, StringComparison.Ordinal)) return "";
+        var message = line[Prefix.Length..];
+        return message == Generic || Known.Any(item => item.Summary == message) ? message : "";
     }
 }

@@ -32,6 +32,62 @@ abstract class CoreClient {
   void dispose();
 }
 
+const startupErrorPrefix = 'PM_STARTUP_ERROR:';
+const genericStartupError = '无法初始化本地状态目录或登录器已在运行。请检查目录权限及运行进程。';
+const _safeStartupMessages = {
+  genericStartupError,
+  '登录器所在目录路径过长，请移动到较短目录后重新打开。',
+  '不支持从网络共享目录运行登录器，请复制到本机普通目录。',
+  '登录器正在临时目录中运行，请先完整解压到本机普通目录。',
+  '登录器位于系统受保护目录，请移到普通可写目录。',
+  '登录器目录不存在，或本地数据目录被同名文件占用。现有文件已保留。',
+  '当前目录所在磁盘空间不足，请清理空间或移至其他磁盘。',
+  '本地数据目录正在初始化，请稍后重试。',
+  '本地数据目录已有无法确认归属的内容，现有文件已保留。',
+  '本地数据目录归属标记无效，现有文件已保留。',
+  '当前目录无法安全写入，请检查链接、目录权限和安全软件，或移至可写位置。',
+};
+
+String safeStartupMessage(String line) {
+  if (line.length > 256 || !line.startsWith(startupErrorPrefix)) return '';
+  final message = line.substring(startupErrorPrefix.length);
+  return _safeStartupMessages.contains(message) ? message : '';
+}
+
+// Consume the pipe to EOF without retaining arbitrary diagnostic output. Only
+// the bounded first line and the Host's fixed safe vocabulary can reach the UI.
+Future<String> captureStartupFailure(Stream<List<int>> stderr) async {
+  final first = StringBuffer();
+  var ended = false;
+  try {
+    await for (final chunk in stderr.transform(
+      const Utf8Decoder(allowMalformed: true),
+    )) {
+      for (final unit in chunk.codeUnits) {
+        if (ended) break;
+        if (unit == 10 || unit == 13) {
+          ended = true;
+          break;
+        }
+        if (first.length == 256) {
+          ended = true;
+          break;
+        }
+        if (unit < 32 ||
+            unit >= 127 && unit <= 159 ||
+            unit >= 0x202a && unit <= 0x202e ||
+            unit >= 0x2066 && unit <= 0x2069) {
+          continue;
+        }
+        first.writeCharCode(unit);
+      }
+    }
+  } catch (_) {
+    return '';
+  }
+  return safeStartupMessage(first.toString());
+}
+
 /// Only an owned child's standard streams carry account requests. No localhost
 /// listener, shell interpolation, credential arguments or credential logging.
 class ProcessCoreClient extends CoreClient {
@@ -40,6 +96,7 @@ class ProcessCoreClient extends CoreClient {
   int _sequence = 0;
   final _pending = <int, Completer<Map<String, dynamic>>>{};
   bool _disposed = false;
+  String? _exitMessage;
   Future<void> _start() => _starting ??= _launch();
   Future<void> _launch() async {
     final directory = File(Platform.resolvedExecutable).parent.path;
@@ -82,11 +139,12 @@ class ProcessCoreClient extends CoreClient {
             _failPending('核心通信中断，请重新打开登录器。');
           }
         }, onError: (_) => _failPending('核心通信中断。'));
-    // Drain diagnostic output, but never persist it or expose paths/credentials.
-    process.stderr.drain<void>();
+    final startupFailure = captureStartupFailure(process.stderr);
     unawaited(
-      process.exitCode.then((_) {
-        _failPending('登录器核心已退出；请确认没有重复运行后重新打开。');
+      process.exitCode.then((_) async {
+        final summary = await startupFailure;
+        _exitMessage = summary.isEmpty ? '登录器核心已退出；请确认没有重复运行后重新打开。' : summary;
+        _failPending(_exitMessage!);
       }),
     );
   }
@@ -105,6 +163,7 @@ class ProcessCoreClient extends CoreClient {
   ]) async {
     await _start();
     if (_disposed) throw StateError('登录器已关闭。');
+    if (_exitMessage != null) throw StateError(_exitMessage!);
     final id = ++_sequence;
     final response = Completer<Map<String, dynamic>>();
     _pending[id] = response;

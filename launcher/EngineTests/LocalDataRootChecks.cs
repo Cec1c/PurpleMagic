@@ -20,8 +20,10 @@ internal static class LocalDataRootChecks
         check(complete.LauncherRoot == bundle && complete.PortableCacheRoot is null && !complete.IsLegacyAppDataInstall, "complete bundle has no portable cache");
         var old = Path.Combine(root, "DNF90Launcher", "portable", new string('a', 64)); Directory.CreateDirectory(old);
         File.WriteAllText(Path.Combine(old, ".portable.json"), "{}");
+        File.WriteAllText(Path.Combine(old, "launcher.id"), BundleInstaller.Marker + "\r\n");
         var legacy = LauncherPaths.ResolveFromAppDirectory(Path.Combine(old, "app"));
         check(legacy.IsLegacyAppDataInstall && legacy.DataRoot == Path.Combine(old, ".purplemagic") && legacy.Warnings.Contains("替换外层"), "legacy transition stays isolated and explains outer shell replacement");
+        LegacySlotChecks.Run(check);
         var dev = LauncherPaths.ResolveFromAppDirectory(Path.Combine(root, "development"));
         check(dev.DataRoot == Path.Combine(root, "development", ".purplemagic") && dev.PortableCacheRoot is null, "development state is local");
         foreach (var path in new[] { ".purplemagic/evil.txt", "nested/.PURPLEMAGIC/evil.txt" }) {

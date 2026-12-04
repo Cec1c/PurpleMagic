@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui';
 
@@ -137,7 +138,14 @@ class _PreviewHomeState extends State<PreviewHome> {
             await _automaticUpdate();
           }
         })
-        .catchError((Object failure) {
+        .catchError((Object failure) async {
+          if (launchArguments.length == 2 && launchArguments.first == '--update-health') {
+            final summary = safeStartupMessage(startupErrorPrefix + failure.toString().replaceFirst('Bad state: ', ''));
+            stderr.writeln(startupErrorPrefix + (summary.isEmpty ? genericStartupError : summary));
+            await stderr.flush();
+            model.dispose();
+            exit(2);
+          }
           if (mounted) {
             setState(
               () => error = failure.toString().replaceFirst('Bad state: ', ''),
@@ -967,10 +975,13 @@ class _PreviewHomeState extends State<PreviewHome> {
         Tooltip(
           message: model.message,
           child: Text(
-            model.total > 0 && !model.canLogin
+            model.message.contains('旧版单文件入口') &&
+                    !model.message.startsWith('上次登录器更新失败')
+                ? '当前由旧版单文件入口启动，请下载新版 PurpleMagic.exe 替换外层文件。'
+                : model.total > 0 && !model.canLogin
                 ? '${(model.downloaded / 1048576).toStringAsFixed(1)} / ${(model.total / 1048576).toStringAsFixed(1)} MiB · ${model.message}'
                 : model.message,
-            maxLines: 1,
+            maxLines: model.message.contains('旧版单文件入口') ? 2 : 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 9, color: muted),
           ),
