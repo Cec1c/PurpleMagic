@@ -11,8 +11,7 @@ internal sealed class DoctorFixer
     private sealed record ClosePlan(string Id, string Directory, DateTimeOffset Expires, DoctorProcess[] Processes, bool Force);
     private ClosePlan? closePlan;
     internal static string InstallRoot => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
-    internal static string CacheRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "DNF90Launcher", "portable", LauncherBuild.Flavor == "anticheat" ? "anticheat" : "");
+    internal static string? CacheRoot => LauncherPaths.ResolveFromAppDirectory(AppContext.BaseDirectory, LauncherBuild.Flavor).PortableCacheRoot;
     internal static FileStream InstallGate(string root)
     {
         BundleInstaller.ValidateRoot(root);
@@ -54,7 +53,7 @@ internal sealed class DoctorFixer
         var plan = closePlan; closePlan = null;
         if (plan is null || plan.Id != request.ConfirmationId || plan.Expires <= DateTimeOffset.UtcNow || plan.Directory != directory)
             throw new InvalidOperationException("进程关闭确认已过期，请重新检查进程。");
-        using var locks = new RepairLocks(directory, install ?? InstallRoot, CacheRoot);
+        using var locks = new RepairLocks(directory, install ?? context.Paths.InstallRoot, context.Paths.PortableCacheRoot);
         if (File.Exists(Path.Combine(directory, ".dnf90-update/journal.json")) || File.Exists(Path.Combine(locks.Install, ".launcher-update.json")))
             throw new InvalidOperationException("存在更新事务，请先恢复更新。");
         var opened = new List<Process>();
@@ -91,12 +90,12 @@ internal sealed class DoctorFixer
         internal FileTransaction Client { get; private set; } = null!;
         internal string Install { get; }
         internal string? PortableCache { get; }
-        internal RepairLocks(string client, string root, string cache)
+        internal RepairLocks(string client, string root, string? cache)
         {
-            Install = Path.GetFullPath(root); cache = Path.TrimEndingDirectorySeparator(Path.GetFullPath(cache));
+            Install = Path.GetFullPath(root); cache = cache is null ? null : Path.TrimEndingDirectorySeparator(Path.GetFullPath(cache));
             try {
-                RequireClient(client); SafeFiles.NoLinks(Install); SafeFiles.NoLinks(cache);
-                if (string.Equals(Path.GetDirectoryName(Install), cache, StringComparison.OrdinalIgnoreCase)) {
+                RequireClient(client); SafeFiles.NoLinks(Install); if (cache is not null) SafeFiles.NoLinks(cache);
+                if (cache is not null && string.Equals(Path.GetDirectoryName(Install), cache, StringComparison.OrdinalIgnoreCase)) {
                     ValidatePortable(Install, cache);
                     var path = Path.Combine(cache, "." + Path.GetFileName(Install) + ".prepare.lock"); SafeFiles.NoLinks(path);
                     prepare = new(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); PortableCache = cache;
@@ -113,18 +112,19 @@ internal sealed class DoctorFixer
     {
         SafeFiles.NoLinks(install); SafeFiles.NoLinks(cache);
         var hash = Path.GetFileName(install);
-        if (!Trust.Hash(hash) || !string.Equals(Path.GetDirectoryName(install), cache, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("便携缓存归属无法确认。");
+        if (!LauncherPaths.IsSlot(hash) || !string.Equals(Path.GetDirectoryName(install), cache, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("便携缓存归属无法确认。");
         BundleInstaller.ValidateRoot(install);
         var marker = Path.Combine(install, ".portable.json"); SafeFiles.NoLinks(marker);
         using var source = new FileStream(marker, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (source.Length is <= 0 or > 16384) throw new InvalidDataException("便携元数据损坏，现有文件已保留。");
         using var metadata = JsonDocument.Parse(source);
-        if (metadata.RootElement.GetProperty("product").GetString() != "DNF90-Portable-v1" || metadata.RootElement.GetProperty("payloadSha256").GetString() != hash ||
+        var fullHash = metadata.RootElement.GetProperty("payloadSha256").GetString() ?? "";
+        if (metadata.RootElement.GetProperty("product").GetString() != "DNF90-Portable-v1" || !Trust.Hash(fullHash) || !fullHash.StartsWith(hash, StringComparison.Ordinal) ||
             !Version.TryParse(metadata.RootElement.GetProperty("version").GetString(), out _)) throw new InvalidDataException("便携目录归属无法确认。");
     }
     internal static DoctorFixReceipt Clean(DoctorContext context, string? install = null, string? cache = null, Action? requireNoGames = null)
     {
-        using var locks = new RepairLocks(context.ClientDirectory, install ?? InstallRoot, cache ?? CacheRoot);
+        using var locks = new RepairLocks(context.ClientDirectory, install ?? context.Paths.InstallRoot, cache ?? context.Paths.PortableCacheRoot);
         (requireNoGames ?? LauncherEngine.RequireNoGames)();
         var journal = Path.Combine(locks.Install, ".launcher-update.json"); SafeFiles.NoLinks(journal);
         if (File.Exists(journal)) BundleProcesses.RequireExclusive(Path.Combine(locks.Install, "app"));
@@ -134,7 +134,7 @@ internal sealed class DoctorFixer
             var hash = Path.GetFileName(locks.Install);
             foreach (var stage in Directory.EnumerateDirectories(root, hash + ".stage-*", SearchOption.TopDirectoryOnly).Take(64)) {
                 var suffix = Path.GetFileName(stage)[(hash.Length + 7)..];
-                if (Guid.TryParseExact(suffix, "N", out _)) Quarantine(stage);
+                if (suffix.Length is 12 or 32 && suffix.All(char.IsAsciiHexDigit)) Quarantine(stage);
             }
         }
         return new("clean_cache", true, "已恢复更新事务；可验证的孤儿缓存已隔离保留。", DateTimeOffset.UtcNow.ToString("O"));

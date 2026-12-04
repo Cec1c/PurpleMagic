@@ -18,16 +18,14 @@ internal static class AutomaticUpdateChecks
         Directory.CreateDirectory(legacy);
         var oldClient = Path.Combine(migrationRoot, "existing-client");
         ClientDirectoryChecks.SeedClientStructure(oldClient);
-        var previousPreferences = JsonSerializer.SerializeToUtf8Bytes(new Preferences(ClientDirectory: oldClient, Account: "migration-fixture", AutoCheck: false, ReducedEffects: true, AntiCheatConsentVersion: 99), WireJson.Default.Preferences);
+        var previousPreferences = JsonSerializer.SerializeToUtf8Bytes(new Preferences(ClientDirectory: oldClient, Account: "POISON_OLD_C_DRIVE", AutoCheck: false, ReducedEffects: true, AntiCheatConsentVersion: 99), WireJson.Default.Preferences);
         File.WriteAllBytes(Path.Combine(legacy, "preferences.json"), previousPreferences);
         File.WriteAllText(Path.Combine(legacy, "bootstrap.json"), "old channel sequence must not migrate");
         using (var migrated = new LauncherEngine(profile, protectedState))
         {
-            check(migrated.State.Preferences.Account == (LauncherBuild.AntiCheat ? "migration-fixture" : ""), "only protection builds import legacy preferences");
-#if ANTICHEAT
-            check(!migrated.State.Preferences.AutoCheck && migrated.State.Preferences.ReducedEffects, "migration preserves explicit update and interface choices");
-            check(migrated.State.Preferences.ClientDirectory == oldClient, "migration preserves the selected game directory");
-#endif
+            check(migrated.State.Preferences.Account == "", "neither flavor imports poisoned legacy account");
+            check(migrated.State.Preferences.AutoCheck && !migrated.State.Preferences.ReducedEffects, "neither flavor imports poisoned legacy choices");
+            check(migrated.State.Preferences.ClientDirectory != oldClient, "legacy client path is not imported");
             check(migrated.State.Preferences.AntiCheatConsentVersion == 0, "migration still requires initial protection consent");
             check(!File.Exists(Path.Combine(protectedState, "bootstrap.json")), "legacy signed sequence and metadata do not cross channels");
             await migrated.SavePreferences(new(Account: "new-choice", AntiCheatConsentVersion: 1));

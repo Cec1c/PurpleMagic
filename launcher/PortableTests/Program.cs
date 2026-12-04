@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using Dnf90.Portable;
+using Dnf90.Launcher;
 
 static string Hash(byte[] raw) => Convert.ToHexString(SHA256.HashData(raw)).ToLowerInvariant();
 static void Assert(bool condition, string text) { if (!condition) throw new Exception(text); }
@@ -36,11 +37,61 @@ Directory.CreateDirectory(root);
 var passed = 0;
 void Test(string name, Action<string> action)
 {
-    var directory = Path.Combine(root, name); Directory.CreateDirectory(directory);
+    var directory = Path.Combine(root, passed.ToString()); Directory.CreateDirectory(directory);
     action(directory); passed++; Console.WriteLine("PASS " + name);
 }
 var fixture = Fixture();
 Prepared Prepare(string directory) => PortableCache.Prepare(new MemoryStream(fixture.Zip), fixture.Payload, directory);
+
+Test("local-root-ownership-and-write-probe", directory =>
+{
+    var data = RootLocationGuard.Validate(directory, true, 0);
+    Assert(data == Path.Combine(directory, ".purplemagic"), "Wrong data root");
+    Assert((File.GetAttributes(data) & FileAttributes.Hidden) == 0, "Data directory hidden");
+    Assert(File.Exists(Path.Combine(data, ".data-root.json")) && Directory.GetFiles(data).Length == 1, "Probe left residue or marker missing");
+    Assert(RootLocationGuard.Validate(directory, true, 0) == data, "Existing owned root not reused");
+    File.WriteAllText(Path.Combine(data, ".data-root.json"), "{\"format\":2,\"product\":\"foreign\"}");
+    Reject(() => RootLocationGuard.Validate(directory, true, 0));
+    Assert(File.ReadAllText(Path.Combine(data, ".data-root.json")).Contains("foreign"), "Unknown marker overwritten");
+});
+Test("root-guard-negative-locations", directory =>
+{
+    foreach (var name in new[] { "Rar$EXa999", "7z123", "Temp1_client", "360zip12", "HaoZipTemp1", "BZ123", "WZ123", "BNZ.1" }) {
+        var archive = Path.Combine(directory, name); Directory.CreateDirectory(archive);
+        Reject(() => RootLocationGuard.Validate(archive, true, 0));
+        Assert(!Directory.Exists(Path.Combine(archive, ".purplemagic")), "Archive root mutated");
+    }
+    Reject(() => RootLocationGuard.Validate(directory, false, 0)); // fixture is below real TEMP
+    Reject(() => RootLocationGuard.Validate(@"\\server\share", true, 0));
+    foreach (var folder in new[] { Environment.SpecialFolder.Windows, Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 }) {
+        var path = Environment.GetFolderPath(folder);
+        if (path.Length > 0) Reject(() => RootLocationGuard.Validate(path, false, 0));
+    }
+    Reject(() => RootLocationGuard.Validate(directory, true, long.MaxValue));
+    Assert(!Directory.Exists(Path.Combine(directory, ".purplemagic")), "Rejected root mutated");
+    if (!RootLocationGuard.LongPathsEnabled) {
+        var longRoot = Path.Combine(directory, new string('x', 116)); Directory.CreateDirectory(longRoot);
+        Reject(() => RootLocationGuard.Validate(longRoot, true, 0));
+    }
+});
+Test("unknown-local-data-never-adopted", directory =>
+{
+    var data = Path.Combine(directory, ".purplemagic"); File.WriteAllText(data, "user file");
+    Reject(() => RootLocationGuard.Validate(directory, true, 0));
+    Assert(File.ReadAllText(data) == "user file", "Occupied file overwritten");
+    File.Delete(data); Directory.CreateDirectory(data); File.WriteAllText(Path.Combine(data, "user.txt"), "keep");
+    Reject(() => RootLocationGuard.Validate(directory, true, 0));
+    Assert(Directory.GetFiles(data).Length == 1, "Unknown data directory adopted");
+});
+Test("same-prefix-different-full-digest-refused", directory =>
+{
+    var installed = Prepare(directory);
+    Assert(Path.GetFileName(installed.Directory) == fixture.Payload.Sha256[..16], "Slot is not 16 hex");
+    var collision = fixture.Payload with { Sha256 = fixture.Payload.Sha256[..16] + new string(fixture.Payload.Sha256[16] == 'a' ? 'b' : 'a', 48) };
+    var marker = File.ReadAllBytes(Path.Combine(installed.Directory, ".portable.json"));
+    Reject(() => PortableCache.Prepare(new MemoryStream(), collision, directory));
+    Assert(marker.SequenceEqual(File.ReadAllBytes(Path.Combine(installed.Directory, ".portable.json"))), "Collision changed identity");
+});
 
 Test("exact-first-extraction", directory =>
 {
@@ -61,7 +112,7 @@ Test("corrupt-seed-refused-before-installation", directory =>
 {
     var bad = fixture.Zip.ToArray(); bad[^1] ^= 1;
     Reject(() => PortableCache.Prepare(new MemoryStream(bad), fixture.Payload, directory));
-    Assert(!Directory.Exists(Path.Combine(directory, fixture.Payload.Sha256)), "Corrupt package installed");
+    Assert(!Directory.Exists(Path.Combine(directory, fixture.Payload.Sha256[..16])), "Corrupt package installed");
 });
 Test("corrupt-bootstrap-not-repaired-over-user-data", directory =>
 {
@@ -71,13 +122,13 @@ Test("corrupt-bootstrap-not-repaired-over-user-data", directory =>
 });
 Test("unrecognized-directory-untouched", directory =>
 {
-    var other = Path.Combine(directory, fixture.Payload.Sha256); Directory.CreateDirectory(other);
+    var other = Path.Combine(directory, fixture.Payload.Sha256[..16]); Directory.CreateDirectory(other);
     File.WriteAllText(Path.Combine(other, "user.txt"), "preserve"); Reject(() => Prepare(directory));
     Assert(Directory.GetFileSystemEntries(other).Length == 1, "Unknown directory was modified");
 });
 Test("interrupted-stage-never-used", directory =>
 {
-    var stage = Path.Combine(directory, fixture.Payload.Sha256 + ".stage-interrupted"); Directory.CreateDirectory(stage);
+    var stage = Path.Combine(directory, fixture.Payload.Sha256[..16] + ".stage-0123456789ab"); Directory.CreateDirectory(stage);
     File.WriteAllText(Path.Combine(stage, "evidence"), "incomplete");
     Assert(!Prepare(directory).Reused && File.Exists(Path.Combine(stage, "evidence")), "Incomplete stage reused or deleted");
 });
@@ -154,7 +205,7 @@ Test("portable-errors-keep-code-without-secrets", directory =>
         var error = new System.ComponentModel.Win32Exception(code, "password=SECRET C:/Users/PRIVATE raw command");
         Assert(PortableErrors.Describe(error).Contains(expected) && PortableErrors.Describe(error).Contains(code.ToString()), "portable classification lost code or advice");
         PortableErrors.WriteLog(error, directory);
-        var log = File.ReadAllText(Path.Combine(directory, "DNF90Launcher/portable-last-error.log"));
+        var log = File.ReadAllText(Path.Combine(directory, "portable-last-error.log"));
         Assert(!log.Contains("SECRET") && !log.Contains("PRIVATE") && !log.Contains("raw command"), "raw error leaked to local log");
     }
 });

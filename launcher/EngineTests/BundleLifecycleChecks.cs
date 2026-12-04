@@ -29,7 +29,7 @@ static class BundleLifecycleChecks
             foreach (var scenario in new[] { "success", "wait-for-owners", "force-close-launchers", "locked-directory", "unhealthy" })
             {
                 var success = scenario is "success" or "wait-for-owners" or "force-close-launchers";
-                var install = Path.Combine(root, scenario); var app = Path.Combine(install, "app");
+                var install = Path.Combine(root, "中文 目录", scenario, ".purplemagic", "rt", "anticheat", "0123456789abcdef"); var app = Path.Combine(install, "app");
                 Directory.CreateDirectory(app); File.WriteAllText(Path.Combine(install, "launcher.id"), BundleInstaller.Marker);
                 foreach (var (name, raw) in files) { var path = Path.Combine(app, name); Directory.CreateDirectory(Path.GetDirectoryName(path)!); File.WriteAllBytes(path, raw); }
                 File.WriteAllText(Path.Combine(app, "data/app.so"), "old application");

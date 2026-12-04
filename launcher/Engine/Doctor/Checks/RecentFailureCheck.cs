@@ -9,7 +9,7 @@ internal static class RecentFailureCheck
     {
         var messages=new List<string>();
         if(c.RecentFailure is {Length:>0}) messages.Add(c.RecentFailure);
-        var path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"DNF90Launcher","portable-last-error.log");
+        var path=Path.Combine(c.DataRoot,"portable-last-error.log");
         SafeFiles.NoLinks(path);
         if(File.Exists(path)&&new FileInfo(path).Length<16384&&File.GetLastWriteTimeUtc(path)>DateTime.UtcNow.AddDays(-7)) {
             var match=Regex.Match(File.ReadAllText(path),@"win32=(\d{1,5})");

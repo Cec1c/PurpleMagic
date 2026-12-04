@@ -29,9 +29,23 @@ static void failure(const wchar_t* stage, RunResult result) {
   }
   MessageBoxW(nullptr, text.c_str(), L"PurpleMagic", MB_OK | MB_ICONERROR);
 }
+// Windows CommandLineToArgvW/CRT quoting: double backslashes before a quote
+// and at the end of a quoted argument (notably a drive root such as D:\).
+static std::wstring quote(const std::wstring& value) {
+  std::wstring result = L"\"";
+  size_t slashes = 0;
+  for (const auto c : value) {
+    if (c == L'\\') { ++slashes; continue; }
+    result.append(slashes * (c == L'"' ? 2 : 1), L'\\');
+    if (c == L'"') result += L'\\';
+    result += c; slashes = 0;
+  }
+  result.append(slashes * 2, L'\\');
+  return result + L'"';
+}
 static RunResult run(const std::wstring& executable, const std::wstring& args,
                      const std::wstring& directory, bool wait) {
-  std::wstring command = L"\"" + executable + L"\" " + args;
+  std::wstring command = quote(executable) + L" " + args;
   STARTUPINFOW startup = {sizeof(startup)};
   PROCESS_INFORMATION child = {};
   if (!CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE,
@@ -48,13 +62,15 @@ static RunResult run(const std::wstring& executable, const std::wstring& args,
 int APIENTRY wWinMain(HINSTANCE, HINSTANCE, wchar_t*, int) {
   wchar_t buffer[32768] = {};
   if (!GetModuleFileNameW(nullptr, buffer, 32768)) { failure(L"无法定位登录器", {GetLastError(), 0}); return 1; }
-  std::wstring root(buffer); root.resize(root.find_last_of(L"\\/"));
+  std::wstring root(buffer);
+  const auto separator = root.find_last_of(L"\\/");
+  root.resize(separator == 2 && root[1] == L':' ? 3 : separator);
   const auto lock = root + L"\\.launcher-install.lock";
   HANDLE gate = CreateFileW(lock.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (gate == INVALID_HANDLE_VALUE) { failure(L"无法锁定登录器目录", {GetLastError(), 0}); return 2; }
   RunResult recovered;
   if (GetFileAttributesW((root + L"\\.launcher-update.json").c_str()) != INVALID_FILE_ATTRIBUTES)
-    recovered = run(root + L"\\update-helper.exe", L"--recover-bundle \"" + root + L"\"", root, true);
+    recovered = run(root + L"\\update-helper.exe", L"--recover-bundle " + quote(root), root, true);
   CloseHandle(gate);
   if (!recovered.ok()) { failure(L"更新恢复失败", recovered); return 3; }
   const auto launched = run(root + L"\\app\\DNF90.exe", L"", root + L"\\app", false);

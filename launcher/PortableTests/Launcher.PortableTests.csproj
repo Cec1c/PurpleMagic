@@ -4,5 +4,6 @@
     <Compile Include="..\Portable\PortableCache.cs" Link="PortableCache.cs" />
     <Compile Include="..\Portable\PortableErrors.cs" Link="PortableErrors.cs" />
     <Compile Include="..\Engine\SafeFiles.cs" Link="SafeFiles.cs" />
+    <Compile Include="..\Engine\LauncherPaths.cs" Link="LauncherPaths.cs" />
   </ItemGroup>
 </Project>

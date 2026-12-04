@@ -33,7 +33,7 @@ public static class PortableCache
 
     private static bool Hash(string value) => Regex.IsMatch(value, "^[a-f0-9]{64}$");
 
-    private static void ValidatePayload(Payload payload)
+    public static void ValidatePayload(Payload payload)
     {
         if (payload.BuildFlavor is not ("standard" or "anticheat") || !Hash(payload.Sha256) || payload.Size is <= 0 or > MaxSize ||
             !Regex.IsMatch(payload.Version, @"^\d+\.\d+\.\d+$") || payload.Files.Count is < 8 or > 2000)
@@ -118,8 +118,9 @@ public static class PortableCache
         cacheRoot = Path.GetFullPath(cacheRoot);
         SafeFiles.NoLinks(cacheRoot);
         Directory.CreateDirectory(cacheRoot);
-        using var gate = Gate(Path.Combine(cacheRoot, "." + payload.Sha256 + ".prepare.lock"));
-        var destination = Path.Combine(cacheRoot, payload.Sha256);
+        var slot = payload.Sha256[..16];
+        using var gate = Gate(Path.Combine(cacheRoot, "." + slot + ".prepare.lock"));
+        var destination = Path.Combine(cacheRoot, slot);
         SafeFiles.NoLinks(destination);
         if (Directory.Exists(destination))
         {
@@ -135,7 +136,7 @@ public static class PortableCache
         archive.Position = 0;
         using var zip = new ZipArchive(archive, ZipArchiveMode.Read, true);
         if (zip.Entries.Count != payload.Files.Count) throw new InvalidDataException("便携包文件清单不符。");
-        var stage = destination + ".stage-" + Guid.NewGuid().ToString("N");
+        var stage = destination + ".stage-" + Guid.NewGuid().ToString("N")[..12];
         SafeFiles.NoLinks(stage);
         Directory.CreateDirectory(stage);
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

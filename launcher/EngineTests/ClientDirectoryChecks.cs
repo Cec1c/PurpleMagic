@@ -247,8 +247,8 @@ internal static class ClientDirectoryChecks
             try { await engine.UpdateContent(); throw new Exception("archive path allowed update"); }
             catch (InvalidOperationException) { check(!Directory.Exists(Path.Combine(archivePath, ".dnf90-update")), "archive rejection precedes any update transaction"); }
         }
-        check(!ClientDirectoryDiscovery.IsArchiveTemporary(@"D:\Games\7zip-client") &&
-            !ClientDirectoryDiscovery.IsArchiveTemporary(@"D:\Temp\regular-client"), "ordinary folders are not mistaken for archive extraction");
+        check(ClientDirectoryDiscovery.IsArchiveTemporary(@"D:\Games\7zip-client") &&
+            !ClientDirectoryDiscovery.IsArchiveTemporary(@"D:\Temp\regular-client"), "archive prefixes rejected outside TEMP; ordinary folders remain valid");
         var warning = ClientDirectoryDiscovery.Warnings(@"D:\OneDrive - Fixture\游戏!\" + new string('a', 181));
         check(warning.Contains("180") && warning.Contains("中文或特殊符号") && warning.Contains("OneDrive"), "path risks are warnings with concrete remediation");
         check(ClientDirectoryDiscovery.Warnings(@"D:\Games\DNF") == "", "plain local path has no warnings");

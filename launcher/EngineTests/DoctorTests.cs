@@ -44,6 +44,10 @@ internal static class DoctorTests
             new("DNF.exe",new FileInfo(Path.Combine(client,"DNF.exe")).Length,profile.ExeSha256,true,"","",0),
             new("Script.pvf",new FileInfo(Path.Combine(client,"Script.pvf")).Length,profile.PvfSha256,true,"","",0)]);
         var ctx = new DoctorContext(profile, client, state, content, new(true,"on","",[],[]));
+        ctx = ctx with { LocalPaths = new(root, root, Path.Combine(root,".purplemagic"), state, null, false) };
+        Directory.CreateDirectory(ctx.DataRoot);
+        File.WriteAllText(Path.Combine(ctx.DataRoot,"portable-last-error.log"),"win32=112");
+        check(RecentFailureCheck.Check(ctx).Message.Contains("磁盘空间不足"), "doctor reads failure log only from derived data root");
         var before = Directory.GetFiles(client, "*", SearchOption.AllDirectories);
         check(PathAndFilesCheck.PathCheck(ctx).Status=="passed", "doctor01 directory ACL check succeeds without writes");
         check(before.SequenceEqual(Directory.GetFiles(client,"*",SearchOption.AllDirectories)), "doctor01 no write probe files created");
@@ -58,7 +62,7 @@ internal static class DoctorTests
         check(FirewallCheck.Describe(new(false,[])).Status=="warning", "doctor04 missing allow rule warning");
         check(FirewallCheck.Describe(new(true,[])).Actions.Length==0, "doctor04 GPO prevents auto-fix action");
         check(RuntimeAndProcessCheck.Runtime().Id=="05_runtime", "doctor05 runtime check returns concrete OS result");
-        check(RuntimeAndProcessCheck.Processes(ctx).Message.Contains("MiB"), "doctor06 reports actual free disk space");
+        check(RuntimeAndProcessCheck.Processes(ctx).Message.Contains("登录器所在磁盘") && RuntimeAndProcessCheck.Processes(ctx).Message.Contains("客户端所在磁盘"), "doctor06 reports both actual drive budgets");
         Reject(()=>RuntimeAndProcessCheck.GameProcesses(""), "doctor06 empty path cannot target working directory");
         File.WriteAllText(Path.Combine(state,"preferences.json"),"{broken");
         check(RuntimeAndProcessCheck.Configuration(ctx).Status=="error", "doctor07 invalid JSON configuration rejected");
@@ -109,6 +113,7 @@ internal static class DoctorTests
             await DoctorSystem.Run("Microsoft.PowerShell.Core\\Import-Module ($PSHOME+'\\Modules\\Microsoft.PowerShell.Management\\Microsoft.PowerShell.Management.psd1') -ErrorAction Stop; $ErrorActionPreference='Stop';$q=[Console]::In.ReadToEnd()|ConvertFrom-Json;New-Item -ItemType Junction -Path (Join-Path $q.exePath 'linked-client') -Target (Join-Path $q.exePath 'client')|Out-Null;'{}'",new(root),bounded.Token);
         var link=Path.Combine(root,"linked-client");
         try {
+            Reject(()=>RootLocationGuard.Validate(link,true,0),"local data root guard refuses linked launcher root");
             Reject(()=>new DoctorFileIdentity(Path.Combine(link,"DNF.exe"),profile).Dispose(),"doctor executable junction substitution rejected before hashing");
             Reject(()=>DoctorFixer.Quarantine(link),"doctor orphan traversal refuses a junction before descending");
         } finally { Directory.Delete(link); }
@@ -137,9 +142,16 @@ internal static class DoctorTests
         await DoctorFirewall.Execute(plan with {BaselineFingerprint=DoctorFirewall.Fingerprint(store.State)},profile,store,receipt,_=>{},default);
         check(store.Adds==2&&store.State.Rules.Length==4,"doctor interrupted creation completes only missing persisted intents");
 
-        var cache=Path.Combine(root,"cache");var hash=new string('c',64);var install=Path.Combine(cache,hash);Directory.CreateDirectory(install);
+        var cache=Path.Combine(root,"cache");var fullHash=new string('c',64);var hash=fullHash[..16];var install=Path.Combine(cache,hash);Directory.CreateDirectory(install);
         File.WriteAllText(Path.Combine(install,"launcher.id"),BundleInstaller.Marker);
-        File.WriteAllText(Path.Combine(install,".portable.json"),JsonSerializer.Serialize(new {product="DNF90-Portable-v1",payloadSha256=hash,version="1.0.0"}));
+        File.WriteAllText(Path.Combine(install,".portable.json"),JsonSerializer.Serialize(new {product="DNF90-Portable-v1",payloadSha256=fullHash,version="1.0.0"}));
+        ctx = ctx with { LocalPaths = ctx.Paths with { InstallRoot=install, PortableCacheRoot=cache } };
+        DoctorFixer.ValidatePortable(install,cache);
+        var oldSlot=Path.Combine(cache,fullHash); Directory.CreateDirectory(oldSlot);
+        File.WriteAllText(Path.Combine(oldSlot,"launcher.id"),BundleInstaller.Marker);
+        File.Copy(Path.Combine(install,".portable.json"),Path.Combine(oldSlot,".portable.json"));
+        DoctorFixer.ValidatePortable(oldSlot,cache);
+        check(true,"doctor accepts verified 16 and 64 hex slots with full digest metadata");
         Directory.CreateDirectory(Path.Combine(install,"app"));File.WriteAllText(Path.Combine(install,"app","newer"),"newer app");
         Directory.CreateDirectory(Path.Combine(client,".dnf90-update"));
         var journal=Path.Combine(client,".dnf90-update","journal.json");File.WriteAllText(journal,"{preserve while locked}");
@@ -151,7 +163,7 @@ internal static class DoctorTests
             check(File.ReadAllText(journal)=="{preserve while locked}","doctor lock conflict occurs before any recovery mutation");
         }
         File.Delete(journal);
-        var stage=Path.Combine(cache,hash+".stage-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(stage);File.WriteAllText(Path.Combine(stage,"file"),"orphan");
+        var stage=Path.Combine(cache,hash+".stage-"+Guid.NewGuid().ToString("N")[..12]);Directory.CreateDirectory(stage);File.WriteAllText(Path.Combine(stage,"file"),"orphan");
         using(var occupied=new FileStream(Path.Combine(stage,"file"),FileMode.Open,FileAccess.Read,FileShare.Read))
             Reject(()=>DoctorFixer.Clean(ctx,install,cache,()=>{}),"doctor active orphan file reference blocks quarantine");
         DoctorFixer.Clean(ctx,install,cache,()=>{});

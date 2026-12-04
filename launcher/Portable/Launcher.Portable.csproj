@@ -7,6 +7,7 @@
     <Product>PurpleMagic</Product><AssemblyTitle>PurpleMagic</AssemblyTitle><Description>PurpleMagic</Description>
     <PublishAot>true</PublishAot>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <InvariantGlobalization>true</InvariantGlobalization>
     <IlcOptimizationPreference>Size</IlcOptimizationPreference>
     <PortableInput Condition="'$(PortableInput)'==''">$(MSBuildThisFileDirectory)..\..\runtime\flutter-build\portable-input</PortableInput>
@@ -14,6 +15,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\Engine\SafeFiles.cs" Link="SafeFiles.cs" />
+    <Compile Include="..\Engine\LauncherPaths.cs" Link="LauncherPaths.cs" />
     <EmbeddedResource Include="$(PortableInput)\payload.zip" LogicalName="payload.zip" />
     <EmbeddedResource Include="$(PortableInput)\payload.json" LogicalName="payload.json" />
   </ItemGroup>

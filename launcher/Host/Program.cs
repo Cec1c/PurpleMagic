@@ -31,12 +31,22 @@ if (args.Length == 2 && args[0] == "--apply-bundle")
 if (args.Length == 2 && args[0] == "--recover-bundle") { BundleInstaller.Recover(Path.GetFullPath(args[1])); return; }
 // No HTTP listener or credentials in command-line arguments. Flutter is the sole
 // parent and sends bounded newline JSON through redirected process pipes.
-var data = args.Length == 2 && args[0] == "--state-directory"
-    ? Path.GetFullPath(args[1])
-    : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DNF90Launcher" + (LauncherBuild.AntiCheat ? "-anticheat" : ""));
-SafeFiles.NoLinks(data);
-Directory.CreateDirectory(data);
-using var instance = new FileStream(Path.Combine(data, "instance.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+string data;
+FileStream instanceLock;
+try {
+    var paths = LauncherPaths.ResolveFromAppDirectory(AppContext.BaseDirectory, LauncherBuild.Flavor);
+    var testState = args.Length == 2 && args[0] == "--state-directory";
+    if (!testState && args.Length != 0) throw new InvalidOperationException("不支持此启动参数。");
+    if (!testState) RootLocationGuard.Validate(paths.LauncherRoot, false, RootLocationGuard.ReuseFreeBytes);
+    data = testState ? Path.GetFullPath(args[1]) : paths.StateRoot;
+    SafeFiles.NoLinks(Path.Combine(data, "instance.lock"));
+    Directory.CreateDirectory(data);
+    instanceLock = new FileStream(Path.Combine(data, "instance.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+} catch (Exception error) {
+    Console.Error.WriteLine(error is RootLocationException ? error.Message : "无法初始化本地状态目录或登录器已在运行。请检查目录权限及运行进程。");
+    Environment.Exit(2); return;
+}
+using var instance = instanceLock;
 using var engine = new LauncherEngine(profile, data);
 var output = new object();
 void Respond(Response response) { lock (output) Console.WriteLine(JsonSerializer.Serialize(response, WireJson.Default.Response)); }
