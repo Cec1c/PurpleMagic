@@ -36,8 +36,8 @@ try
 }
 catch (Exception error)
 {
-    var message = error is InvalidDataException or InvalidOperationException ? error.Message :
-        "运行文件无法准备，请检查本机目录权限、剩余空间及是否正在更新。原有文件已保留。";
+    var message = PortableErrors.Describe(error);
+    PortableErrors.WriteLog(error);
     if (prepareOnly)
     {
         using var stderr = Console.OpenStandardError();

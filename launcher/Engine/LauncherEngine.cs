@@ -83,7 +83,7 @@ public sealed class LauncherEngine : IDisposable
                     : clientDirectoryValid
                         ? "客户端目录已就绪。"
                         : ClientDirectoryDiscovery.DescribeInvalid(ClientDirectoryDiscovery.Resolve(preferences.ClientDirectory)));
-        Emit("ready", startupMessage);
+        Emit("ready", startupMessage + (clientDirectoryValid ? " " + ClientDirectoryDiscovery.Warnings(preferences.ClientDirectory) : ""));
     }
     private void Emit(string phase, string message, long current = 0, long total = 0)
     {
@@ -205,7 +205,7 @@ public sealed class LauncherEngine : IDisposable
                 : (directoryChanged && resolution is not null && !resolution.IsValid
                     ? ClientDirectoryDiscovery.DescribeInvalid(resolution)
                     : "设置已保存。");
-            Emit("ready", savedMessage);
+            Emit("ready", savedMessage + (clientDirectoryValid ? " " + ClientDirectoryDiscovery.Warnings(effectiveDirectory) : ""));
         }
         finally { operation.Release(); }
     }
@@ -272,6 +272,7 @@ public sealed class LauncherEngine : IDisposable
         var resolved = ClientDirectoryDiscovery.Resolve(preferences.ClientDirectory);
         if (resolved.IsValid)
         {
+            ClientDirectoryDiscovery.RequireWritable(resolved.Path);
             clientDirectoryValid = true;
             if (!resolved.Path.Equals(preferences.ClientDirectory, StringComparison.OrdinalIgnoreCase))
             {
@@ -433,6 +434,7 @@ public sealed class LauncherEngine : IDisposable
             }
             catch (Exception error) when (error is Win32Exception or FileNotFoundException or DirectoryNotFoundException || (error is InvalidOperationException && !HasChinese(error.Message)))
             {
+                if (error is Win32Exception native) throw new InvalidOperationException(LaunchErrors.Win32(native.NativeErrorCode), native);
                 throw new InvalidOperationException("游戏启动失败，可能是客户端路径选择错误或缺少核心文件，请点击「更改」选择包含完整游戏资源（如 ImagePacks2）的正确客户端目录。", error);
             }
             games.Add((input.Account.Trim(), game));
@@ -448,8 +450,8 @@ public sealed class LauncherEngine : IDisposable
             catch (InvalidOperationException) { }
             if (HasProcessExited(game))
             {
-                var detail = TryGetProcessExitCode(game, out var exitCode, exitQueryHandle) ? $"（错误码 0x{exitCode:X8}）" : "";
-                throw new InvalidOperationException($"游戏启动失败并提前退出{detail}，可能是客户端路径选择错误或缺少核心文件，请点击「更改」选择包含完整游戏资源（如 ImagePacks2）的正确客户端目录。");
+                throw new InvalidOperationException(TryGetProcessExitCode(game, out var exitCode, exitQueryHandle)
+                    ? LaunchErrors.EarlyExit(exitCode) : "游戏启动后提前退出，未能读取退出码。请导出本次诊断包交给管理员排查。");
             }
 #if ANTICHEAT
             guard = null; // Ownership remains with the launcher until game/launcher exit.
@@ -491,11 +493,13 @@ public sealed class LauncherEngine : IDisposable
     public static string FormatUserError(Exception error) => error switch
     {
         AccountApiException => error.Message,
+        Win32Exception native => LaunchErrors.Win32(native.NativeErrorCode),
+        UnauthorizedAccessException => LaunchErrors.Win32(5),
         HttpRequestException => "无法连接服务器或证书验证失败。请检查网络和后台配置。",
         FileNotFoundException or DirectoryNotFoundException => "找不到客户端核心文件或目录，可能是客户端路径选择错误，请点击「更改」选择包含完整游戏资源（如 ImagePacks2）的正确客户端目录。",
         IOException when error is not InvalidDataException => "文件无法读写，请检查目录权限、剩余空间及游戏是否已退出。",
         InvalidDataException or InvalidOperationException when HasChinese(error.Message) => error.Message,
-        InvalidDataException or InvalidOperationException or Win32Exception => "游戏启动失败，可能是客户端路径选择错误或缺少核心文件，请点击「更改」选择包含完整游戏资源（如 ImagePacks2）的正确客户端目录。",
+        InvalidDataException or InvalidOperationException => "游戏启动失败，可能是客户端路径选择错误或缺少核心文件，请点击「更改」选择包含完整游戏资源（如 ImagePacks2）的正确客户端目录。",
         OperationCanceledException => "操作已取消或超时。",
         _ => "操作未完成，请重试并联系管理员。"
     };

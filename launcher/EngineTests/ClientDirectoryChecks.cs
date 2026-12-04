@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Security.Cryptography;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text.Json;
 using Dnf90.Launcher;
 using ServerS5A3;
@@ -77,6 +79,8 @@ internal static class ClientDirectoryChecks
         check(ClientDirectoryDiscovery.Find("", "", cache, empty, temp) == "", "incomplete and empty client files are not selected");
         File.WriteAllBytes(Path.Combine(empty, "Script.pvf"), [1]);
         check(ClientDirectoryDiscovery.Find("", "", cache, empty, temp) == "", "a zero-byte EXE cannot become an automatic target");
+        try { await GameContract.VerifyClient(empty, profile); throw new Exception("zero-byte EXE accepted"); }
+        catch (InvalidDataException error) { check(error.Message.Contains("DNF.exe 为 0 字节"), "zero-byte executable has precise repair advice before hash check"); }
         check(ClientDirectoryDiscovery.Find("", client, cache, "bad\0path", temp) == client, "invalid discovery hints do not block a valid fallback");
         try { await GameContract.VerifyClient(client, profile); throw new Exception("version check bypassed by discovery"); }
         catch (InvalidDataException) { check(true, "discovery does not bypass the EXE and PVF version gate"); }
@@ -228,5 +232,49 @@ internal static class ClientDirectoryChecks
             "FormatUserError preserves intentional Chinese messages verbatim");
         check(LauncherEngine.FormatUserError(new AccountApiException(new(false, null, null, "invalid_credentials") { Code = "rate_limited" })) == "invalid_credentials",
             "FormatUserError preserves AccountApiException messages verbatim");
+        foreach (var (code, text) in new[] { (225, "安全软件"), (226, "移除"), (5, "访问权限"), (740, "管理员权限"), (193, "格式无效") })
+            check(LauncherEngine.FormatUserError(new Win32Exception(code, "sensitive raw command")).Contains(text) &&
+                LauncherEngine.FormatUserError(new Win32Exception(code)).Contains($"Win32 {code}"), "specific safe Chinese Win32 launch advice: " + code);
+        foreach (var (code, text) in new[] { (0xC0000135u, "缺少"), (0xC000007Bu, "位数"), (0xC0000005u, "访问违规"), (0xC0000142u, "初始化失败") })
+            check(LaunchErrors.EarlyExit(code).Contains(text) && LaunchErrors.EarlyExit(code).Contains($"0x{code:X8}"), "specific NTSTATUS early-exit advice: " + code);
+        foreach (var name in new[] { "Rar$EXa123", "7zAB12", "Temp1_client.zip" }) {
+            var archivePath = Path.Combine(temp, "Temp", name, "client"); SeedClientStructure(archivePath);
+            check(ClientDirectoryDiscovery.Resolve(archivePath).Kind == ClientDirectoryResolutionKind.ArchiveTemporary &&
+                ClientDirectoryDiscovery.Find("", "", cache, archivePath, cache) == "", "archive temporary path never becomes a runnable client: " + name);
+            using var engine = new LauncherEngine(signedProfile, Path.Combine(temp, "archive-state-" + name));
+            await engine.SavePreferences(new(archivePath, AutoCheck: false));
+            check(!engine.State.CanLogin && engine.State.Message.Contains("完整解压"), "temporary archive selection gives actionable extraction guidance");
+            try { await engine.UpdateContent(); throw new Exception("archive path allowed update"); }
+            catch (InvalidOperationException) { check(!Directory.Exists(Path.Combine(archivePath, ".dnf90-update")), "archive rejection precedes any update transaction"); }
+        }
+        check(!ClientDirectoryDiscovery.IsArchiveTemporary(@"D:\Games\7zip-client") &&
+            !ClientDirectoryDiscovery.IsArchiveTemporary(@"D:\Temp\regular-client"), "ordinary folders are not mistaken for archive extraction");
+        var warning = ClientDirectoryDiscovery.Warnings(@"D:\OneDrive - Fixture\游戏!\" + new string('a', 181));
+        check(warning.Contains("180") && warning.Contains("中文或特殊符号") && warning.Contains("OneDrive"), "path risks are warnings with concrete remediation");
+        check(ClientDirectoryDiscovery.Warnings(@"D:\Games\DNF") == "", "plain local path has no warnings");
+        ClientDirectoryDiscovery.RequireWritable(client);
+        check(!Directory.GetFiles(client, ".purplemagic-write-*").Any(), "write-access probe cleans up its own file");
+        var readOnlyExe = Path.Combine(client, "DNF.exe"); var originalAttributes = File.GetAttributes(readOnlyExe);
+        try {
+            File.SetAttributes(readOnlyExe, originalAttributes | FileAttributes.ReadOnly);
+            try { ClientDirectoryDiscovery.RequireWritable(client); throw new Exception("read-only client accepted"); }
+            catch (InvalidOperationException error) { check(error.Message.Contains("DNF.exe 为只读"), "read-only core file blocks before update or launch"); }
+            using var engine = new LauncherEngine(signedProfile, Path.Combine(temp, "readonly-state"));
+            await engine.SavePreferences(new(client, AutoCheck: false));
+            try { await engine.Login(new("fixture", "fixture")); throw new Exception("read-only client reached login"); }
+            catch (InvalidOperationException error) { check(error.Message.Contains("只读") && !Directory.Exists(Path.Combine(client, ".dnf90-update")), "real login gate blocks read-only client before network or transaction"); }
+        }
+        finally { File.SetAttributes(readOnlyExe, originalAttributes); }
+        if (OperatingSystem.IsWindows()) {
+            var denied = new DirectoryInfo(Path.Combine(temp, "denied-write-client")); SeedClientStructure(denied.FullName);
+            var originalAcl = denied.GetAccessControl(); var restricted = denied.GetAccessControl();
+            restricted.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, FileSystemRights.CreateFiles, AccessControlType.Deny));
+            try {
+                denied.SetAccessControl(restricted);
+                try { ClientDirectoryDiscovery.RequireWritable(denied.FullName); throw new Exception("ACL-denied client accepted"); }
+                catch (InvalidOperationException error) { check(error.Message.Contains("没有写入权限"), "actual Windows write-deny ACL produces actionable directory error"); }
+            }
+            finally { denied.SetAccessControl(originalAcl); }
+        }
     }
 }
