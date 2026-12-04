@@ -44,20 +44,25 @@ type persisted struct {
 	SourceDigests    map[string]string        `json:"sourceDigests"`
 }
 type Hub struct {
-	openlist  *openlistdelivery.Resolver
-	baidu     *baidudelivery.Resolver
-	cfg       Config
-	key       *rsa.PrivateKey
-	profile   Profile
-	mu        sync.Mutex
-	state     persisted
-	failures  map[string][]time.Time
-	gmCookies map[string]*http.Cookie
+	bridgeLimiter *bridgeLimiter
+	openlist      *openlistdelivery.Resolver
+	baidu         *baidudelivery.Resolver
+	cfg           Config
+	key           *rsa.PrivateKey
+	profile       Profile
+	mu            sync.Mutex
+	state         persisted
+	failures      map[string][]time.Time
+	gmCookies     map[string]*http.Cookie
 	// HTTP client construction is replaceable only by in-package isolated tests.
 	sourceClient func(Source) *http.Client
 }
 
 func New(c Config) (*Hub, error) {
+	bridge, err := newBridgeLimiter(c.LegacyBundleBridge)
+	if err != nil {
+		return nil, err
+	}
 	if c.PublicPrefix == "" {
 		c.PublicPrefix = "/launcher/v2"
 	}
@@ -116,7 +121,7 @@ func New(c Config) (*Hub, error) {
 	if e = os.MkdirAll(c.DataDir, 0700); e != nil {
 		return nil, e
 	}
-	h := &Hub{cfg: c, key: key, profile: p, failures: map[string][]time.Time{}, gmCookies: map[string]*http.Cookie{}, sourceClient: clientForSource}
+	h := &Hub{bridgeLimiter: bridge, cfg: c, key: key, profile: p, failures: map[string][]time.Time{}, gmCookies: map[string]*http.Cookie{}, sourceClient: clientForSource}
 	h.state = persisted{Sources: []Source{}, Sessions: map[string]session{}, SourceSequences: map[string]int64{}, SourceDigests: map[string]string{}, Published: Bootstrap{Product: Product, Format: 1, Sequence: 1, Profile: p, News: []News{}}}
 	b, e := os.ReadFile(filepath.Join(c.DataDir, "state.json"))
 	if e == nil {

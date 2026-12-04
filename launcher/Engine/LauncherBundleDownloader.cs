@@ -12,12 +12,13 @@ public sealed class LauncherBundleDownloader : IDisposable
     public const string CapabilityHeader = "X-DNF90-Bundle-Transport";
     public const string Capability = "baidu-v1";
     public const string CloudCapabilityHeader = "X-DNF90-Cloud-Transport";
-    public const string CloudCapability = "tianyi-v1";
+    public const string CloudCapability = "tianyi-v2";
     private const int MaxRedirects = 4;
     private readonly Uri origin;
     private readonly HttpClient http;
     private readonly TimeSpan idleTimeout;
     private readonly bool cloudOnly;
+    private readonly string[] extraCloudHosts;
     private readonly DownloadTiming timing;
     private sealed class SlowStreamException : IOException { }
     private sealed class DownloadUnavailableException(string message) : IOException(message) { }
@@ -28,13 +29,19 @@ public sealed class LauncherBundleDownloader : IDisposable
         internal bool Slow { get; } = slow;
     }
 
-    public LauncherBundleDownloader(PlayerProfile root, bool cloudOnly = false) : this(root, CreateHandler(root), cloudOnly: cloudOnly) { }
+    public LauncherBundleDownloader(PlayerProfile root, bool cloudOnly = false, string[]? extraCloudHosts = null) : this(root, CreateHandler(root), cloudOnly: cloudOnly, extraCloudHosts: extraCloudHosts) { }
 
     // Tests own an isolated handler; production never reuses an account HttpClient or its headers.
-    internal LauncherBundleDownloader(PlayerProfile root, HttpMessageHandler handler, TimeSpan? idleTimeout = null, bool cloudOnly = false, DownloadTiming? timing = null)
+    internal LauncherBundleDownloader(PlayerProfile root, HttpMessageHandler handler, TimeSpan? idleTimeout = null, bool cloudOnly = false, DownloadTiming? timing = null, string[]? extraCloudHosts = null)
     {
         SignedUpdate.RequireHttps(root.ApiUrl);
         this.cloudOnly = root.RequiresCloudRedirect() || cloudOnly;
+        // Each source has its own 32-entry bound; the verified union may contain 64.
+        this.extraCloudHosts = root.EffectiveCloudDownloadHosts();
+        if (extraCloudHosts is not null) {
+            if (extraCloudHosts.Length > 64) throw new InvalidDataException("云下载主机列表过长。");
+            this.extraCloudHosts = this.extraCloudHosts.Union(extraCloudHosts.SelectMany(p => CloudHostPolicy.Validate([p])), StringComparer.Ordinal).ToArray();
+        }
         this.timing = timing ?? new();
         origin = new Uri(root.ApiUrl);
         http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
@@ -140,11 +147,18 @@ public sealed class LauncherBundleDownloader : IDisposable
         return uri;
     }
 
-    private static void RequireProvider(Uri uri)
+    private void RequireProvider(Uri uri)
     {
+        if (!uri.IsAbsoluteUri) throw new InvalidDataException("登录器下载跳转地址不允许。");
         var host = uri.IdnHost;
-        if (!uri.IsAbsoluteUri || uri.Scheme != "https" || uri.Port != 443 || uri.UserInfo != "" || uri.Fragment != "" ||
-            !(host == "cloudcube.wuxi.cn" || host == "pan.baidu.com" || host == "d.pcs.baidu.com" || host == "baidupcs.com" || host.EndsWith(".baidupcs.com", StringComparison.Ordinal)))
+        var raw = uri.OriginalString;
+        var authorityStart = raw.IndexOf("://", StringComparison.Ordinal) + 3;
+        var authorityEnd = raw.IndexOfAny(['/', '?', '#'], authorityStart);
+        var authority = raw[authorityStart..(authorityEnd < 0 ? raw.Length : authorityEnd)];
+        if (uri.Scheme != "https" || uri.Port != 443 || uri.UserInfo != "" || uri.Fragment != "" ||
+            raw.Any(c => c <= 32) || raw.Contains('#') || uri.Host.Any(c => c > 127) ||
+            !(authority.Equals(host, StringComparison.OrdinalIgnoreCase) || authority.Equals(host + ":443", StringComparison.OrdinalIgnoreCase)) ||
+            host == origin.IdnHost || !CloudHostPolicy.IsAllowed(host, extraCloudHosts))
             throw new InvalidDataException("登录器下载跳转地址不允许。");
     }
 
@@ -195,7 +209,7 @@ public sealed class LauncherBundleDownloader : IDisposable
                     request.Headers.Add(CloudCapabilityHeader, CloudCapability);
                     if (fresh) request.Headers.Add("X-DNF90-Refresh-Link", "1");
                 }
-                if (hop != 0) request.Headers.UserAgent.ParseAdd(current.IdnHost == "cloudcube.wuxi.cn" ? "PurpleMagic" : "pan.baidu.com");
+                if (hop != 0) request.Headers.UserAgent.ParseAdd(CloudHostPolicy.IsBaiduHost(current.IdnHost) ? "pan.baidu.com" : "PurpleMagic");
                 using var response = await Send(request, cancel);
                 if (response.StatusCode is HttpStatusCode.MovedPermanently or HttpStatusCode.Redirect or HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect) {
                     if (hop >= MaxRedirects || response.Headers.Location is not { } location || !Uri.TryCreate(current, location, out var next))

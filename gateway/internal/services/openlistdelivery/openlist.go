@@ -23,12 +23,13 @@ import (
 )
 
 const CapabilityHeader = "X-DNF90-Cloud-Transport"
-const Capability = "tianyi-v1"
+const Capability = CapabilityV2
 
 type Config struct {
-	Endpoint      string `json:"endpoint"`
-	TokenFile     string `json:"token_file"`
-	ArtifactsFile string `json:"artifacts_file"`
+	AllowedDownloadHosts []string `json:"allowed_download_hosts,omitempty"`
+	Endpoint             string   `json:"endpoint"`
+	TokenFile            string   `json:"token_file"`
+	ArtifactsFile        string   `json:"artifacts_file"`
 }
 type Artifact struct {
 	Path string `json:"path"`
@@ -78,6 +79,11 @@ func readFile(name string, limit int64) ([]byte, error) {
 	return b, nil
 }
 func New(c Config) (*Resolver, error) {
+	patterns, err := ValidateHostPatterns(c.AllowedDownloadHosts)
+	if err != nil {
+		return nil, err
+	}
+	c.AllowedDownloadHosts = patterns
 	u, e := url.Parse(c.Endpoint)
 	if e != nil || u.Scheme != "http" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" || net.ParseIP(u.Hostname()) == nil || !net.ParseIP(u.Hostname()).IsLoopback() {
 		return nil, unavailable
@@ -105,9 +111,14 @@ func New(c Config) (*Resolver, error) {
 	}
 	return r, nil
 }
-func provider(raw, token string) bool {
+func provider(raw, token string, extra ...string) bool {
+	for _, ch := range raw {
+		if ch <= 32 {
+			return false
+		}
+	}
 	u, e := url.Parse(raw)
-	if e != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" || (u.Port() != "" && u.Port() != "443") || u.Hostname() != "cloudcube.wuxi.cn" || strings.Contains(raw, token) {
+	if e != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" || (u.Port() != "" && u.Port() != "443") || (u.Host != u.Hostname() && u.Host != u.Hostname()+":443") || strings.Contains(raw, "#") || !(IsTianyiV2BuiltinHost(u.Hostname()) || MatchHostPatterns(u.Hostname(), extra)) || (token != "" && strings.Contains(raw, token)) {
 		return false
 	}
 	for k := range u.Query() {
@@ -155,7 +166,7 @@ func (r *Resolver) fetchOnce(ctx context.Context, a Artifact, size int64) (strin
 			IsDir bool   `json:"is_dir"`
 		} `json:"data"`
 	}
-	if json.Unmarshal(raw, &v) != nil || v.Code != 200 || v.Data.IsDir || v.Data.Size != size || v.Data.Name != path.Base(a.Path) || !provider(v.Data.URL, r.token) {
+	if json.Unmarshal(raw, &v) != nil || v.Code != 200 || v.Data.IsDir || v.Data.Size != size || v.Data.Name != path.Base(a.Path) || !provider(v.Data.URL, r.token, r.cfg.AllowedDownloadHosts...) {
 		return "", false, unavailable
 	}
 	return v.Data.URL, false, nil
@@ -230,23 +241,53 @@ func (r *Resolver) RetryAfter(hash string) int {
 	return 3
 }
 
-// An enabled cloud resolver owns GET responses, including negotiation failures.
-func (r *Resolver) Redirect(w http.ResponseWriter, req *http.Request, hash string, size int64) bool {
-	if r == nil || req.Method != "GET" {
-		return false
-	}
+type RedirectResult int
+
+const (
+	Unavailable RedirectResult = iota
+	Redirected
+	HostIncompatibleForV1
+)
+
+// TryRedirect resolves only a single negotiated protocol. Incompatible legacy
+// hosts return without Location or body, so only the bundle handler can bridge.
+func (r *Resolver) TryRedirect(w http.ResponseWriter, req *http.Request, hash string, size int64, published []string) (RedirectResult, string) {
 	w.Header().Add("Vary", CapabilityHeader)
 	w.Header().Add("Vary", "X-DNF90-Refresh-Link")
 	w.Header().Set("Cache-Control", "private, no-store")
-	if req.Header.Get(CapabilityHeader) == Capability {
-		link, err := r.Resolve(req.Context(), hash, size, req.Header.Get("X-DNF90-Refresh-Link") == "1")
-		if err == nil {
-			w.Header().Set("Location", link)
-			w.WriteHeader(http.StatusTemporaryRedirect)
-			return true
-		}
+	capability := ParseCapability(req.Header)
+	if r == nil || req.Method != http.MethodGet || capability == "" {
+		return Unavailable, ""
 	}
-	w.Header().Set("Retry-After", strconv.Itoa(r.RetryAfter(hash)))
-	http.Error(w, "cloud delivery unavailable", http.StatusServiceUnavailable)
+	link, err := r.Resolve(req.Context(), hash, size, req.Header.Get("X-DNF90-Refresh-Link") == "1")
+	if err != nil {
+		return Unavailable, ""
+	}
+	u, err := url.Parse(link)
+	if err != nil {
+		return Unavailable, ""
+	}
+	host := u.Hostname()
+	if capability == CapabilityV1 && !IsTianyiV1Host(host) {
+		return HostIncompatibleForV1, host
+	}
+	if !IsTianyiV2BuiltinHost(host) && !MatchHostPatterns(host, published) {
+		return Unavailable, ""
+	}
+	w.Header().Set("Location", link)
+	w.WriteHeader(http.StatusTemporaryRedirect)
+	return Redirected, host
+}
+
+// Non-bundle callers never serve origin bytes for any negotiation failure.
+func (r *Resolver) Redirect(w http.ResponseWriter, req *http.Request, hash string, size int64) bool {
+	if r == nil || req.Method != http.MethodGet {
+		return false
+	}
+	result, _ := r.TryRedirect(w, req, hash, size, nil)
+	if result != Redirected {
+		w.Header().Set("Retry-After", strconv.Itoa(r.RetryAfter(hash)))
+		http.Error(w, "cloud delivery unavailable", http.StatusServiceUnavailable)
+	}
 	return true
 }

@@ -123,6 +123,9 @@ func (h *Hub) uploadBundle(w http.ResponseWriter, r *http.Request) {
 	h.state.Published.Profile.EnableQQBinding = h.profile.EnableQQBinding
 	h.state.Published.Profile.RequireQQBinding = h.profile.RequireQQBinding
 	h.state.Published.Profile.DownloadTransportPolicy = h.profile.DownloadTransportPolicy
+	if len(h.state.Published.Profile.AllowedCloudDownloadHosts) == 0 {
+		h.state.Published.Profile.AllowedCloudDownloadHosts = append([]string(nil), h.profile.AllowedCloudDownloadHosts...)
+	}
 	h.state.Published.Sequence++
 	if e = h.save(); e != nil {
 		h.state.Published = previous
@@ -143,17 +146,20 @@ func (h *Hub) serveBundle(w http.ResponseWriter, r *http.Request) bool {
 		http.NotFound(w, r)
 		return true
 	}
-	path := filepath.Join(h.cfg.DataDir, "bundles", match[1]+".zip")
-	info, e := os.Lstat(path)
-	if e != nil || !info.Mode().IsRegular() || info.Size() != current.Size {
-		http.NotFound(w, r)
+	serve := func(w http.ResponseWriter) {
+		path := filepath.Join(h.cfg.DataDir, "bundles", match[1]+".zip")
+		info, e := os.Lstat(path)
+		if e != nil || !info.Mode().IsRegular() || info.Size() != current.Size {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		w.Header().Set("ETag", `"`+match[1]+`"`)
+		http.ServeFile(w, r, path)
+	}
+	if h.routeCloudArtifact(w, r, current.SHA256, current.Size, serve) {
 		return true
 	}
-	if h.routeCloudArtifact(w, r, match[1], info.Size()) {
-		return true
-	}
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	w.Header().Set("ETag", `"`+match[1]+`"`)
-	http.ServeFile(w, r, path)
+	serve(w)
 	return true
 }

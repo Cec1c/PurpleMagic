@@ -9,7 +9,7 @@ import (
 
 // Called only after publication, hash and size checks, never for bootstrap or
 // unknown objects. Configuring cloud delivery retires byte fallback for GET.
-func (h *Hub) routeCloudArtifact(w http.ResponseWriter, r *http.Request, hash string, size int64) bool {
+func (h *Hub) routeCloudArtifact(w http.ResponseWriter, r *http.Request, hash string, size int64, bridge ...func(http.ResponseWriter)) bool {
 	if h.openlist == nil && h.baidu == nil {
 		return false
 	}
@@ -23,11 +23,21 @@ func (h *Hub) routeCloudArtifact(w http.ResponseWriter, r *http.Request, hash st
 		w.WriteHeader(http.StatusOK)
 		return true
 	}
-	if h.openlist != nil && r.Header.Get(openlistdelivery.CapabilityHeader) == openlistdelivery.Capability {
-		return h.openlist.Redirect(w, r, hash, size)
+	if h.openlist != nil {
+		h.mu.Lock()
+		published := append([]string(nil), h.state.Published.Profile.AllowedCloudDownloadHosts...)
+		h.mu.Unlock()
+		result, _ := h.openlist.TryRedirect(w, r, hash, size, published)
+		if result == openlistdelivery.Redirected {
+			return true
+		}
+		if result == openlistdelivery.HostIncompatibleForV1 && h.bridgeLimiter != nil && len(bridge) == 1 {
+			h.bridgeBundle(w, r, bridge[0])
+			return true
+		}
+		w.Header().Set("Retry-After", "3")
+		http.Error(w, "cloud delivery unavailable", http.StatusServiceUnavailable)
+		return true
 	}
-	if h.baidu != nil {
-		return h.baidu.Redirect(w, r, hash, size)
-	}
-	return h.openlist.Redirect(w, r, hash, size)
+	return h.baidu.Redirect(w, r, hash, size)
 }

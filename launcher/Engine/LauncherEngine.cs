@@ -53,6 +53,7 @@ public sealed class LauncherEngine : IDisposable
     {
         root = trusted; stateRoot = dataDirectory; SafeFiles.NoLinks(stateRoot); Directory.CreateDirectory(stateRoot);
         root.ValidateDownloadTransportPolicy();
+        root.ValidateCloudDownloadHosts();
         root.AntiCheat?.Validate();
         var file = Path.Combine(stateRoot, "preferences.json");
         if (File.Exists(file)) preferences = JsonSerializer.Deserialize(File.ReadAllBytes(file), WireJson.Default.Preferences) ?? new();
@@ -143,7 +144,7 @@ public sealed class LauncherEngine : IDisposable
         var package = Path.Combine(work, "bundle.zip"); using var api = new PlayerApi(root); api.Http.Timeout = Timeout.InfiniteTimeSpan;
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(30)); download = timeout;
         Emit("downloading", "正在下载登录器完整更新包…", 0, release.Size);
-        using var delivery = new LauncherBundleDownloader(root, root.RequiresCloudRedirect(bootstrap?.Profile));
+        using var delivery = new LauncherBundleDownloader(root, root.RequiresCloudRedirect(bootstrap?.Profile), root.EffectiveCloudDownloadHosts(bootstrap?.Profile));
         var cachedPackage = await delivery.Download(release, Path.Combine(stateRoot, "bundle-downloads"), count => Emit("downloading", "正在下载登录器完整更新包…", count, release.Size), timeout.Token);
         File.Copy(cachedPackage, package, false);
         download = null;
@@ -328,7 +329,7 @@ public sealed class LauncherEngine : IDisposable
         RequireNoGames();
         using var transaction = new FileTransaction(clientDirectory); transaction.Recover();
         using var client = ContentUpdater.Client(content); using var cancel = new CancellationTokenSource(TimeSpan.FromHours(6)); download = cancel;
-        using var delivery = new LauncherBundleDownloader(root with { ApiUrl = content.Endpoint, CertificateSha256 = content.CertificateSha256 }, root.RequiresCloudRedirect(bootstrap?.Profile));
+        using var delivery = new LauncherBundleDownloader(root with { ApiUrl = content.Endpoint, CertificateSha256 = content.CertificateSha256 }, root.RequiresCloudRedirect(bootstrap?.Profile), root.EffectiveCloudDownloadHosts(bootstrap?.Profile));
         var total = plan.Sum(ContentUpdater.TransferSize); long finished = 0;
         for (int i = 0; i < plan.Length; i++)
         {
