@@ -1,3 +1,5 @@
+using ServerS5A3;
+
 namespace Dnf90.Launcher;
 
 internal enum ClientDirectoryResolutionKind
@@ -25,8 +27,7 @@ internal static class ClientDirectoryDiscovery
     internal const string LaunchDirectoryVariable = "DNF90_LAUNCH_DIRECTORY";
     internal const int MaxSubdirectoryScan = 64;
 
-    internal static bool IsArchiveTemporary(string? path) => path is not null &&
-        System.Text.RegularExpressions.Regex.IsMatch(path, @"(?i)(^|[\\/])temp[\\/](?:rar\$[^\\/]*|7z[^\\/]*|temp1_[^\\/]*)(?:[\\/]|$)");
+    internal static bool IsArchiveTemporary(string? path) => RootLocationGuard.IsArchiveTemporary(path);
 
     internal static string Warnings(string path)
     {
@@ -71,7 +72,8 @@ internal static class ClientDirectoryDiscovery
         }
         var app = Path.TrimEndingDirectorySeparator(appDirectory);
         var install = Path.GetFileName(app).Equals("app", StringComparison.OrdinalIgnoreCase) ? Path.GetDirectoryName(app) : null;
-        foreach (var root in new[] { entryDirectory, install, appDirectory, workingDirectory, configured })
+        var launcherRoot = LauncherPaths.ResolveFromAppDirectory(appDirectory, LauncherBuild.Flavor).LauncherRoot;
+        foreach (var root in new[] { entryDirectory, launcherRoot, install, appDirectory, workingDirectory, configured })
         {
             var selected = Inspect(root);
             if (selected != "") return selected;
@@ -147,6 +149,8 @@ internal static class ClientDirectoryDiscovery
             };
             foreach (var sub in Directory.EnumerateDirectories(parent, "*", options))
             {
+                if (Path.GetFileName(sub).Equals(".purplemagic", StringComparison.OrdinalIgnoreCase) ||
+                    Path.GetFileName(sub).Equals(".dnf90-update", StringComparison.OrdinalIgnoreCase)) continue;
                 if (IsReparsePoint(sub)) continue;
                 if (scanned >= limit)
                 {

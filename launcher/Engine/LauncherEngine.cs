@@ -54,9 +54,6 @@ public sealed class LauncherEngine : IDisposable
         root = trusted; stateRoot = dataDirectory; SafeFiles.NoLinks(stateRoot); Directory.CreateDirectory(stateRoot);
         root.ValidateDownloadTransportPolicy();
         root.AntiCheat?.Validate();
-#if ANTICHEAT
-        LegacyPreferences.Import(stateRoot);
-#endif
         var file = Path.Combine(stateRoot, "preferences.json");
         if (File.Exists(file)) preferences = JsonSerializer.Deserialize(File.ReadAllBytes(file), WireJson.Default.Preferences) ?? new();
         if (preferences.Diagnostics is { Enabled: true, HasConsent: false, ConsentVersion: > 0 } legacy) {
@@ -91,7 +88,8 @@ public sealed class LauncherEngine : IDisposable
                     : clientDirectoryValid
                         ? "客户端目录已就绪。"
                         : ClientDirectoryDiscovery.DescribeInvalid(ClientDirectoryDiscovery.Resolve(preferences.ClientDirectory)));
-        Emit("ready", startupMessage + (clientDirectoryValid ? " " + ClientDirectoryDiscovery.Warnings(preferences.ClientDirectory) : ""));
+        Emit("ready", startupMessage + " " + LauncherPaths.ResolveFromAppDirectory(AppContext.BaseDirectory, LauncherBuild.Flavor).Warnings +
+            (clientDirectoryValid ? " " + ClientDirectoryDiscovery.Warnings(preferences.ClientDirectory) : ""));
     }
     private void Emit(string phase, string message, long current = 0, long total = 0)
     {

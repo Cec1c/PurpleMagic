@@ -2,18 +2,24 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Dnf90.Portable;
+using Dnf90.Launcher;
 
 var prepareOnly = args.Length > 0 && args[0] == "--prepare-only";
+string? writableDataRoot = null;
 try
 {
     if (args.Length != 0 && !(prepareOnly && (args.Length == 1 || args.Length == 3 && args[1] == "--cache-root")))
         throw new InvalidOperationException("不支持此启动参数。");
-    var cache = prepareOnly && args.Length == 3 ? args[2] : Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DNF90Launcher", "portable");
     using var metadata = typeof(Program).Assembly.GetManifestResourceStream("payload.json")!;
     var payload = JsonSerializer.Deserialize(metadata, PortableJson.Default.Payload) ?? throw new InvalidDataException();
     if (payload.BuildFlavor is not ("standard" or "anticheat")) throw new InvalidDataException("发行包类型无效。");
-    if (payload.BuildFlavor == "anticheat") cache = Path.Combine(cache, "anticheat");
+    var testRoot = prepareOnly && args.Length == 3;
+    var launcherRoot = testRoot ? Path.GetFullPath(args[2]) : AppContext.BaseDirectory;
+    if (testRoot) Directory.CreateDirectory(launcherRoot);
+    var cache = Path.Combine(launcherRoot, ".purplemagic", "rt", payload.BuildFlavor);
+    PortableCache.ValidatePayload(payload);
+    writableDataRoot = RootLocationGuard.Validate(launcherRoot, testRoot,
+        Directory.Exists(Path.Combine(cache, payload.Sha256[..16])) ? RootLocationGuard.ReuseFreeBytes : RootLocationGuard.InitialFreeBytes);
     using var archive = typeof(Program).Assembly.GetManifestResourceStream("payload.zip")!;
     var result = PortableCache.Prepare(archive, payload, cache);
     if (prepareOnly)
@@ -37,7 +43,7 @@ try
 catch (Exception error)
 {
     var message = PortableErrors.Describe(error);
-    PortableErrors.WriteLog(error);
+    if (writableDataRoot is not null) PortableErrors.WriteLog(error, writableDataRoot);
     if (prepareOnly)
     {
         using var stderr = Console.OpenStandardError();

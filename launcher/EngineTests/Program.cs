@@ -72,6 +72,7 @@ try
     using var key = RSA.Create(2048);
     var root = new PlayerProfile("https://accounts.example.test", new string('a', 64), key.ExportSubjectPublicKeyInfoPem(), "https://accounts.example.test/old-wpf-settings", "192.0.2.1", 7001, new string('b', 64), new string('c', 64), "");
     await CrashDiagnosticsChecks.Consent(temp, root, Check);
+    LocalDataRootChecks.Run(temp, Check);
     await ClientDirectoryChecks.Run(temp, root, Check);
     await LauncherBundleDownloadChecks.Run(temp, root, Check);
     await ContentDirectDownloadChecks.Run(temp, root, Check);

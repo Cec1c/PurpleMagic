@@ -11,7 +11,7 @@ public static class SafeFiles
         foreach (var part in path.Split('/'))
         {
             if (part is "" or "." or ".." || part.TrimEnd(' ', '.') != part || part.IndexOfAny(['<', '>', '"', '|', '?', '*']) >= 0 ||
-                Regex.IsMatch(part.Split('.')[0], "^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$", RegexOptions.IgnoreCase) || part.StartsWith(".dnf90", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("更新路径不允许。");
+                Regex.IsMatch(part.Split('.')[0], "^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$", RegexOptions.IgnoreCase) || part.StartsWith(".dnf90", StringComparison.OrdinalIgnoreCase) || part.Equals(".purplemagic", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("更新路径不允许。");
         }
     }
     public static string Target(string root, string relative)

@@ -4,6 +4,7 @@
     <AssemblyName>DNF90.Core</AssemblyName><Version>1.1.0</Version>
     <Product>PurpleMagic</Product><Title>PurpleMagic</Title><Description>PurpleMagic</Description>
     <PublishAot>true</PublishAot><InvariantGlobalization>false</InvariantGlobalization>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <IlcOptimizationPreference>Size</IlcOptimizationPreference>
     <LauncherInput Condition="'$(LauncherInput)'==''">$(MSBuildThisFileDirectory)..\..\runtime\launcher-input</LauncherInput>
   </PropertyGroup>
