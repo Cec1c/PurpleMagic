@@ -385,12 +385,12 @@ def analyze_contract_v1_bundle(archive, entries, manifest):
 
 
 def analyze_doctor(archive, entries, manifest):
-    allowed = {'summary.txt', 'manifest.json', 'integrity.json', 'events.jsonl', 'telemetry.jsonl', 'crash-evidence.json'}
+    allowed = {'summary.txt', 'manifest.json', 'integrity.json', 'events.jsonl', 'telemetry.jsonl', 'crash-evidence.json', 'doctor-report.json'}
     names = {entry.filename for entry in entries}
-    if not allowed - {'crash-evidence.json'} <= names or not names <= allowed:
+    if not allowed - {'crash-evidence.json', 'doctor-report.json'} <= names or not names <= allowed:
         raise ValueError('Doctor bundle file list')
     limits = {'summary.txt': 16384, 'manifest.json': 65536, 'integrity.json': 8192,
-              'events.jsonl': 512 * 1024, 'telemetry.jsonl': 128 * 1024, 'crash-evidence.json': 128 * 1024 + 1024}
+              'events.jsonl': 512 * 1024, 'telemetry.jsonl': 128 * 1024, 'crash-evidence.json': 128 * 1024 + 1024, 'doctor-report.json': 128 * 1024}
     if any(entry.file_size > limits[entry.filename] for entry in entries):
         raise ValueError('Doctor bundle byte budget')
     sensitive = re.compile(r'token|secret|password|passwd|pwd|cookie|auth|credential|ticket|private_key|session_key|api_key|dsn|command_line|arguments|login_request_body|chat|account', re.I)
@@ -456,6 +456,16 @@ def analyze_doctor(archive, entries, manifest):
     summary = archive.read('summary.txt').decode('utf-8')
     if '+08:00' not in summary or re.search(r'(?i)bearer\s+\S+|(?:password|token|ticket)\s*[:=]', summary): raise ValueError('Doctor summary privacy/timezone')
     if 'crash-evidence.json' in names: clean(json.loads(archive.read('crash-evidence.json')))
+    if 'doctor-report.json' in names:
+        report = json.loads(archive.read('doctor-report.json')); clean(report)
+        if set(report) != {'scanId','startedUtc','completedUtc','running','cards','repairs','summary'} or report['running'] is not False or len(report['cards']) > 12 or len(report['repairs']) > 12:
+            raise ValueError('Doctor report shape')
+        for card in report['cards']:
+            if set(card) != {'id','title','status','message','actions'} or card['status'] not in {'error','warning','skipped','passed'} or len(card['message']) > 500:
+                raise ValueError('Doctor card shape')
+        for repair in report['repairs']:
+            if set(repair) != {'action','succeeded','message','utc','confirmationId'} or repair['confirmationId'] is not None or len(repair['message']) > 500:
+                raise ValueError('Doctor repair shape')
     events = [event_row(row) for row in tracks['events.jsonl'] if row['type'] in ('event','exception')]
     return dict(schema_version=6, verified=True, session_id=integrity['client_session_id'], records=len(all_sequences),
                 integrity=integrity, partition_bytes=partition_bytes, telemetry_samples=len(tracks['telemetry.jsonl']),

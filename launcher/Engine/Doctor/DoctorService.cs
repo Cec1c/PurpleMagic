@@ -6,20 +6,26 @@ namespace Dnf90.Launcher.Doctor;
 // abandoned threads when the UI retries. Timed-out work remains owned until done.
 internal sealed class DoctorSingleFlight
 {
-    private readonly ConcurrentDictionary<string, Task<DoctorCard>> active = new();
+    private readonly Dictionary<string, Task<DoctorCard>> active = new();
+    private readonly object gate = new();
     internal async Task<DoctorCard> Run(DoctorCheck check, CancellationToken token)
     {
-        if (active.TryGetValue(check.Id, out var pending) && !pending.IsCompleted)
-            return DoctorText.Skip(check.Id, check.Title, "上一次系统检查仍未结束，已复用其占用并跳过本次重复请求。");
-        var task = active.GetOrAdd(check.Id, _ => Task.Run(async () => {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(1800));
+        Task<DoctorCard> task;
+        lock (gate) {
+            if (active.TryGetValue(check.Id, out var pending) && !pending.IsCompleted)
+                return DoctorText.Skip(check.Id, check.Title, "上一次系统检查仍未结束，已跳过重复请求。");
+            task = active[check.Id] = Task.Run(async () => {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(1800);
             try { return await check.Run(timeout.Token); }
             catch (Exception) { return DoctorText.Skip(check.Id, check.Title); }
-        }));
-        _ = task.ContinueWith(_ => active.TryRemove(new KeyValuePair<string,Task<DoctorCard>>(check.Id, task)), TaskScheduler.Default);
+            });
+        }
+        void Remove() { lock (gate) if (active.GetValueOrDefault(check.Id) == task) active.Remove(check.Id); }
+        _ = task.ContinueWith(_ => Remove(), TaskScheduler.Default);
         try { return await task.WaitAsync(TimeSpan.FromMilliseconds(1950), token); }
         catch (Exception) { return DoctorText.Skip(check.Id, check.Title); }
-        finally { if (task.IsCompleted) active.TryRemove(new KeyValuePair<string,Task<DoctorCard>>(check.Id, task)); }
+        finally { if (task.IsCompleted) Remove(); }
     }
 }
 public sealed class DoctorService

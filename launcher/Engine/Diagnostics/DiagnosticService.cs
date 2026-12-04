@@ -216,7 +216,7 @@ internal sealed class DiagnosticService : IDisposable
     }
     private bool ShouldAttachCrashDebugger() =>
         options.AttachCrashDebugger || Environment.GetEnvironmentVariable("PURPLEMAGIC_ATTACH_CRASH_DEBUGGER") == "1";
-    public async Task<DiagnosticExport> Export(string sessionId, string target)
+    public async Task<DiagnosticExport> Export(string sessionId, string target, Doctor.DoctorReport? doctor = null)
     {
         if (Interlocked.CompareExchange(ref exporting, 1, 0) != 0) throw new InvalidOperationException("正在导出，请稍候。");
         try {
@@ -230,7 +230,7 @@ internal sealed class DiagnosticService : IDisposable
             if (exportJob is not null) await saves.Writer.WriteAsync(exportJob);
             await saves.Writer.WriteAsync(new(new(sessionId, sessionId, "", "", 0, "", "barrier", 0, 0, 0, 0, false, [], [], 0), [], "", "") { Completion = completion });
             await completion.Task;
-            return await Task.Run(() => storage.Export(sessionId, target));
+            return await Task.Run(() => storage.Export(sessionId, target, doctor));
         } finally { Volatile.Write(ref exporting, 0); }
     }
     private void StartBinding(ReadOnlyGameProcess process, long loginAttempt)

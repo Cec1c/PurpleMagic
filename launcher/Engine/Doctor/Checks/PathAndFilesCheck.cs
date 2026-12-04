@@ -1,4 +1,6 @@
 using System.Text;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace Dnf90.Launcher.Doctor.Checks;
 internal static class PathAndFilesCheck
@@ -9,7 +11,15 @@ internal static class PathAndFilesCheck
         const string id="01_path", title="运行与客户端路径";
         var resolution=ClientDirectoryDiscovery.Resolve(c.ClientDirectory);
         if (!resolution.IsValid) return DoctorText.Card(id,title,"error",ClientDirectoryDiscovery.DescribeInvalid(resolution));
-        try { ClientDirectoryDiscovery.RequireWritable(resolution.Path); }
+        try {
+            SafeFiles.NoLinks(resolution.Path);
+            foreach(var name in new[]{"DNF.exe","Script.pvf"}) if(File.Exists(Path.Combine(resolution.Path,name))&&(File.GetAttributes(Path.Combine(resolution.Path,name))&FileAttributes.ReadOnly)!=0)throw new IOException();
+            if(!OperatingSystem.IsWindows())return DoctorText.Skip(id,title,"当前系统不支持 Windows 目录权限检查。");
+            // Open existing directory with FILE_ADD_FILE access. This checks the
+            // effective ACL without creating a probe file in a read-only scan.
+            using var permission=CreateFile(resolution.Path,2,7,0,3,0x02000000,0);
+            if(permission.IsInvalid)throw new IOException();
+        }
         catch (Exception) { return DoctorText.Card(id,title,"error","客户端目录无法写入或核心文件只读，请移至可写目录后重新选择。"); }
         var warning=ClientDirectoryDiscovery.Warnings(resolution.Path);
         return DoctorText.Card(id,title,warning.Length>0?"warning":"passed",warning.Length>0?warning:"目录结构及写入权限正常。");
@@ -34,4 +44,6 @@ internal static class PathAndFilesCheck
             return DoctorText.Card(id,title,"warning","存在未完成更新事务，请先恢复。","clean_cache");
         return DoctorText.Card(id,title,"warning",cached?"大小正常，有上次校验记录；当前摘要尚未深度复核。":"大小快速检查通过；尚无可复用的签名校验记录。","repair_client");
     }
+    [DllImport("kernel32.dll",EntryPoint="CreateFileW",CharSet=CharSet.Unicode,SetLastError=true)]
+    private static extern SafeFileHandle CreateFile(string path,uint access,uint share,nint security,uint creation,uint flags,nint template);
 }

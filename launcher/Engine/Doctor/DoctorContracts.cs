@@ -4,8 +4,11 @@ using Dnf90.Launcher.Diagnostics;
 
 namespace Dnf90.Launcher.Doctor;
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record DoctorCard(string Id, string Title, string Status, string Message, string[] Actions);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record DoctorFixReceipt(string Action, bool Succeeded, string Message, string Utc, string? ConfirmationId = null);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record DoctorReport(string ScanId, string StartedUtc, string? CompletedUtc, bool Running, DoctorCard[] Cards, DoctorFixReceipt[] Repairs)
 {
     public string Summary => "PurpleMagic 错误诊断 · " + DateTimeOffset.Parse(StartedUtc).ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd HH:mm:ss zzz") + "\n" +

@@ -7,11 +7,11 @@ internal static class NetworkAndUdpCheck
 {
     internal static DoctorCheck[] Create(DoctorContext c) => [new("08_https","本机时间与官网 HTTPS",t=>Https(c,t)),new("09_channel","游戏频道 TCP 入口",t=>Channel(c,t)),
         new("10_network","网卡 / VPN / 代理",_=>Task.FromResult(Adapters())),new("11_udp","UDP 连通与出口比对",t=>DoctorUdp.Check(c,t))];
-    internal static async Task<DoctorCard> Https(DoctorContext c,CancellationToken token)
+    internal static async Task<DoctorCard> Https(DoctorContext c,CancellationToken token,HttpClient? transport=null)
     {
         try {
             using var api=new PlayerApi(c.Profile);
-            using var response=await api.Http.GetAsync(c.Profile.ApiUrl.TrimEnd('/')+"/api/status",System.Net.Http.HttpCompletionOption.ResponseHeadersRead,token);
+            using var response=await (transport??api.Http).GetAsync(c.Profile.ApiUrl.TrimEnd('/')+"/api/status",System.Net.Http.HttpCompletionOption.ResponseHeadersRead,token);
             if(!response.IsSuccessStatusCode) return DoctorText.Card("08_https","本机时间与官网 HTTPS","error","官网状态接口返回错误，请检查网络或联系管理员。");
             var date=response.Headers.Date;
             if(date is null) return DoctorText.Skip("08_https","本机时间与官网 HTTPS","HTTPS 证书校验通过，服务端未返回时间，未检查时钟差。");

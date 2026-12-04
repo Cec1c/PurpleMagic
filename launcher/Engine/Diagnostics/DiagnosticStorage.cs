@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
+using Dnf90.Launcher.Doctor;
 
 namespace Dnf90.Launcher.Diagnostics;
 
@@ -83,7 +84,7 @@ internal sealed class DiagnosticStorage
             result.AppendLine($"{Beijing(row.Utc)} · {row.Reason} · 退出码 {row.Fields.GetValueOrDefault("exit_code")?.Value?.ToString() ?? "—"}");
         return DiagnosticPrivacy.Text(result.ToString());
     }
-    private static byte[] Package(DiagnosticArchive archive)
+    private static byte[] Package(DiagnosticArchive archive, DoctorReport? doctor = null)
     {
         var gap = Gap(archive.Index.Summary.Integrity);
         var events = Lines(Events(archive)); var telemetry = Lines(archive.Telemetry);
@@ -91,7 +92,8 @@ internal sealed class DiagnosticStorage
         using var output = new MemoryStream();
         using (var zip = new ZipArchive(output, ZipArchiveMode.Create, true)) {
             void Entry(string name, byte[] bytes) { using var stream = zip.CreateEntry(name, CompressionLevel.Fastest).Open(); stream.Write(bytes); }
-            Entry("summary.txt", Encoding.UTF8.GetBytes(Summary(archive)));
+            Entry("summary.txt", Encoding.UTF8.GetBytes(string.Concat(((doctor?.Summary + "\n" ?? "") + Summary(archive)).Take(4000))));
+            if (doctor is not null) Entry("doctor-report.json", DoctorBundle.Encode(doctor));
             Entry("manifest.json", Json(archive.Index, DiagnosticJson.Default.DiagnosticLogIndex));
             Entry("integrity.json", Json(archive.Index.Summary.Integrity!, DiagnosticJson.Default.DiagnosticIntegrity));
             Entry("events.jsonl", [.. gap, .. events]); Entry("telemetry.jsonl", telemetry);
@@ -107,7 +109,7 @@ internal sealed class DiagnosticStorage
             if (new FileInfo(path).Length > 2 * 1024 * 1024) throw new InvalidDataException("诊断包大小无效。");
             using var file = File.OpenRead(path); using var zip = new ZipArchive(file, ZipArchiveMode.Read);
             if (zip.Entries.Select(x => x.FullName).Distinct().Count() != zip.Entries.Count ||
-                zip.Entries.Any(x => x.FullName is not ("summary.txt" or "manifest.json" or "integrity.json" or "events.jsonl" or "telemetry.jsonl" or "crash-evidence.json")))
+                zip.Entries.Any(x => x.FullName is not ("summary.txt" or "manifest.json" or "integrity.json" or "events.jsonl" or "telemetry.jsonl" or "crash-evidence.json" or "doctor-report.json")))
                 throw new InvalidDataException("诊断包文件清单无效。");
             byte[] Read(string name, int limit) {
                 var entry = zip.GetEntry(name) ?? throw new InvalidDataException("诊断包不完整。");
@@ -129,6 +131,7 @@ internal sealed class DiagnosticStorage
             if (JsonSerializer.Deserialize(integrityBytes, DiagnosticJson.Default.DiagnosticIntegrity) != index.Summary.Integrity) throw new InvalidDataException("完整性元数据不一致。");
             if (index.Summary.Context is { } context) index = index with { Summary = index.Summary with { Context = DiagnosticContextPolicy.Project(context) } };
             _ = Read("summary.txt", 16384);
+            if (zip.GetEntry("doctor-report.json") is not null) DoctorBundle.Validate(Read("doctor-report.json", 128 * 1024));
             if (zip.GetEntry("crash-evidence.json") is not null) {
                 using var parsed = JsonDocument.Parse(Read("crash-evidence.json", 129 * 1024));
                 DiagnosticContextPolicy.CheckJson(parsed.RootElement);
@@ -211,7 +214,7 @@ internal sealed class DiagnosticStorage
             Cleanup();
         }
     }
-    internal DiagnosticExport Export(string id, string target)
+    internal DiagnosticExport Export(string id, string target, DoctorReport? doctor = null)
     {
         lock (gate) {
             var archive = ReadArchive(id) ?? throw new InvalidDataException("这份日志已清理，请选择最近的日志。");
@@ -219,8 +222,18 @@ internal sealed class DiagnosticStorage
             if (!Path.GetExtension(target).Equals(".zip", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("请保存为 .zip 文件。");
             var relative = Path.GetRelativePath(root, target);
             if (!Directory.Exists(Path.GetDirectoryName(target)) || !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) && !Path.IsPathRooted(relative)) throw new InvalidDataException("请选择日志存储区以外的保存位置。");
-            var bytes = Package(archive); SafeFiles.Atomic(target, bytes);
+            var bytes = Package(archive, doctor); SafeFiles.Atomic(target, bytes);
             return new(target, bytes.Length, Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(), 1);
         }
+    }
+    internal static DiagnosticExport ExportDoctorOnly(DoctorReport report, string target)
+    {
+        target = Path.GetFullPath(target); SafeFiles.NoLinks(target);
+        if (!Path.GetExtension(target).Equals(".zip", StringComparison.OrdinalIgnoreCase) || !Directory.Exists(Path.GetDirectoryName(target))) throw new InvalidDataException("请选择现有目录中的 .zip 文件。");
+        var integrity = new DiagnosticIntegrity(report.ScanId, report.ScanId, null, null, 0, 0, report.StartedUtc, report.CompletedUtc ?? report.StartedUtc);
+        var summary = new DiagnosticSummary(report.ScanId, report.ScanId, "", "", 0, "launcher", "doctor_only", 0, 0, 0, 0, false, ["game_session_not_collected"], ["doctor"], 1000, Integrity: integrity);
+        var index = new DiagnosticLogIndex(summary, report.StartedUtc, report.CompletedUtc ?? report.StartedUtc, 0, 0, 0, 6);
+        var bytes = Package(new(index, [], [], [], []), report); SafeFiles.Atomic(target, bytes);
+        return new(target, bytes.Length, Trust.Digest(bytes), 0);
     }
 }

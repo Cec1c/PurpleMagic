@@ -17,6 +17,7 @@ internal static class RuntimeAndProcessCheck
     }
     internal static DoctorProcess[] GameProcesses(string directory)
     {
+        if(string.IsNullOrWhiteSpace(directory)||!Path.IsPathFullyQualified(directory))throw new InvalidDataException("请先选择客户端目录。");
         var exe=Path.GetFullPath(Path.Combine(directory,"DNF.exe")); var found=new List<DoctorProcess>();
         foreach(var p in Process.GetProcessesByName("DNF")) using(p) {
             try { if(p.MainModule?.FileName is { } path&&Path.GetFullPath(path).Equals(exe,StringComparison.OrdinalIgnoreCase))
@@ -37,7 +38,7 @@ internal static class RuntimeAndProcessCheck
         var pref=Path.Combine(c.StateRoot,"preferences.json"); SafeFiles.NoLinks(pref);
         if(File.Exists(pref)) {
             if(new FileInfo(pref).Length>65536) return DoctorText.Card("07_config","本机游戏配置","error","登录器配置大小异常，请保留文件并联系管理员。");
-            try { _=JsonSerializer.Deserialize(File.ReadAllBytes(pref),WireJson.Default.Preferences)??throw new JsonException(); }
+            try { var settings=JsonSerializer.Deserialize(File.ReadAllBytes(pref),WireJson.Default.Preferences)??throw new JsonException(); if(settings.ClientDirectory is null||settings.Account is null)throw new JsonException(); }
             catch(JsonException) { return DoctorText.Card("07_config","本机游戏配置","error","登录器配置无法读取，请保留文件并联系管理员。"); }
         }
         var config=NativeChannelHistory.ConfigurationPath(); SafeFiles.NoLinks(config);

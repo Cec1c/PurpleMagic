@@ -208,6 +208,7 @@ class LauncherController extends ChangeNotifier {
   int diagnosticConsentVersion = 0;
   String diagnosticType = 'auto';
   Map<String, dynamic> diagnostics = const {};
+  Map<String, dynamic> doctor = const {};
   String diagnosticError = '';
 
   List<Map<String, dynamic>> news = [];
@@ -277,6 +278,7 @@ class LauncherController extends ChangeNotifier {
     diagnosticConsentVersion = diagnosticPrefs['consentVersion'] as int? ?? 0;
     diagnosticType = diagnosticPrefs['problemType'] as String? ?? 'auto';
     diagnostics = state['diagnostics'] as Map<String, dynamic>? ?? const {};
+    doctor = state['doctor'] as Map<String, dynamic>? ?? const {};
 
     connected = true;
     notifyListeners();
