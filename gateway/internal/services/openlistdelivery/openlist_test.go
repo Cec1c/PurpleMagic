@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRegisteredTianyiDelivery(t *testing.T) {
@@ -39,11 +40,14 @@ func TestRegisteredTianyiDelivery(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	clock := time.Now()
+	r.now = func() time.Time { return clock }
 	for _, cap := range []string{"", "baidu-v1", "unknown"} {
 		req := httptest.NewRequest("GET", "https://gateway.test/blobs/"+hash, nil)
 		req.Header.Set(CapabilityHeader, cap)
-		if r.Redirect(httptest.NewRecorder(), req, hash, 123) {
-			t.Fatal("legacy client redirected")
+		w := httptest.NewRecorder()
+		if !r.Redirect(w, req, hash, 123) || w.Code != 503 || w.Header().Get("Retry-After") != "3" {
+			t.Fatal("missing capability fell through to origin")
 		}
 	}
 	if calls != 0 {
@@ -56,6 +60,7 @@ func TestRegisteredTianyiDelivery(t *testing.T) {
 		req := httptest.NewRequest("GET", "https://gateway.test/blobs/"+hash, nil)
 		req.Header.Set(CapabilityHeader, Capability)
 		if fresh {
+			clock = clock.Add(6 * time.Second)
 			req.Header.Set("X-DNF90-Refresh-Link", "1")
 		}
 		w := httptest.NewRecorder()
@@ -68,12 +73,14 @@ func TestRegisteredTianyiDelivery(t *testing.T) {
 	}
 	data := body["data"].(map[string]any)
 	for _, bad := range []string{"http://cloudcube.wuxi.cn/x", "https://cloudcube.wuxi.cn.evil.test/x", "https://cloudcube.wuxi.cn:444/x", "https://u:p@cloudcube.wuxi.cn/x", "https://cloudcube.wuxi.cn/x#fragment", "https://cloudcube.wuxi.cn/x?access_token=x", "https://cloudcube.wuxi.cn/x?key=private-fixture"} {
+		clock = clock.Add(6 * time.Second)
 		data["raw_url"] = bad
 		if _, e = r.Resolve(context.Background(), hash, 123, true); e == nil {
 			t.Error("unsafe link accepted", bad)
 		}
 	}
 	data["raw_url"] = "https://cloudcube.wuxi.cn/x"
+	clock = clock.Add(6 * time.Second)
 	data["size"] = 124
 	if _, e = r.Resolve(context.Background(), hash, 123, true); e == nil {
 		t.Fatal("provider size mismatch accepted")

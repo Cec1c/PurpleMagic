@@ -7,6 +7,18 @@ namespace ServerS5A3;
 public sealed record PlayerProfile(string ApiUrl, string CertificateSha256, string UpdatePublicKey,
     string SettingsUrl, string GameHost, int BootstrapPort, string ExeSha256, string PvfSha256, string DefaultClientDirectory)
 {
+    private readonly string downloadTransportPolicy = "";
+    public string DownloadTransportPolicy { get => downloadTransportPolicy; init => downloadTransportPolicy = value ?? ""; }
+    public void ValidateDownloadTransportPolicy()
+    {
+        if (DownloadTransportPolicy is not ("" or "direct-or-cloud" or "cloud-only"))
+            throw new InvalidDataException("下载传输策略无效。");
+    }
+    public bool RequiresCloudRedirect(PlayerProfile? published = null)
+    {
+        ValidateDownloadTransportPolicy(); published?.ValidateDownloadTransportPolicy();
+        return DownloadTransportPolicy == "cloud-only" || published?.DownloadTransportPolicy == "cloud-only";
+    }
     public ChannelHistoryCompatibility? ChannelHistory { get; init; }
     public string MinimumLauncherVersion { get; init; } = "";
     public bool EnableQQBinding { get; init; } = false;

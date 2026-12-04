@@ -32,7 +32,7 @@ internal static class LauncherBundleDownloadChecks
             catch (InvalidDataException) { check(true, name); return; }
             throw new Exception("Accepted: " + name);
         }
-        LauncherBundleDownloader Client(Func<HttpRequestMessage, HttpResponseMessage> handle) => new(root, new Handler((r, _) => Task.FromResult(handle(r))));
+        LauncherBundleDownloader Client(Func<HttpRequestMessage, HttpResponseMessage> handle) => new(root, new Handler((r, _) => Task.FromResult(handle(r))), timing: new() { Delay = (_, token) => Task.Delay(1, token) });
 
         using (var handler = LauncherBundleDownloader.CreateHandler(root))
             check(!handler.AllowAutoRedirect && !handler.UseCookies && !handler.UseDefaultCredentials && handler.Credentials is null && !handler.UseProxy && handler.AutomaticDecompression == DecompressionMethods.None,
@@ -60,9 +60,9 @@ internal static class LauncherBundleDownloadChecks
         using (var client = new LauncherBundleDownloader(root, new Handler(async (r, token) =>
         {
             if (++stalls < 3) await Task.Delay(Timeout.Infinite, token);
-            check(!r.Headers.Contains(LauncherBundleDownloader.CloudCapabilityHeader) && !Negotiates(r), "header timeout falls back without transport capabilities");
+            check(r.Headers.Contains(LauncherBundleDownloader.CloudCapabilityHeader) && Negotiates(r), "header timeout retains both transport capabilities");
             return Payload(r);
-        }), TimeSpan.FromMilliseconds(50)))
+        }), TimeSpan.FromMilliseconds(50), timing: new() { Delay = (_, token) => Task.Delay(1, token) }))
             check(File.ReadAllBytes(await client.Download(release, Cache(), null, default)).SequenceEqual(bytes) && stalls == 3, "stalled headers trigger bounded retries");
 
         stalls = 0;
@@ -74,9 +74,9 @@ internal static class LauncherBundleDownloadChecks
                 response.Content.Headers.ContentLength = bytes.Length;
                 return Task.FromResult(response);
             }
-            check(r.Headers.Range?.Ranges.Single().From == 5 && r.Headers.Contains("X-DNF90-Refresh-Link"), "idle body retry resumes durable prefix and refreshes link");
+            check(r.Headers.Range?.Ranges.Single().From == 5 && !r.Headers.Contains("X-DNF90-Refresh-Link"), "direct origin idle retry resumes without requesting a provider refresh");
             return Task.FromResult(Payload(r));
-        }), TimeSpan.FromMilliseconds(50)))
+        }), TimeSpan.FromMilliseconds(50), timing: new() { Delay = (_, token) => Task.Delay(1, token) }))
             check(File.ReadAllBytes(await client.Download(release, Cache(), null, default)).SequenceEqual(bytes) && stalls == 2, "stalled body retries without waiting for whole download deadline");
 
         var cache = Cache(); var calls = 0;
@@ -163,25 +163,20 @@ internal static class LauncherBundleDownloadChecks
             check(origins == 2 && providerCalls == 2, "expired provider link re-resolves once at signed gateway URL");
         }
 
-        origins = 0; var fallback = false;
+        origins = 0;
         using (var client = Client(r =>
         {
-            if (IsOrigin(r))
-            {
-                origins++;
-                if (Negotiates(r)) return Redirect("https://cdn.baidupcs.com/file?attempt=" + origins);
-                fallback = true; check(r.RequestUri!.AbsoluteUri == release.Url && r.Headers.Range?.Ranges.Single().From == 5,
-                    "legacy fallback uses the identical signed URL and retained offset");
-                return Payload(r);
+            if (IsOrigin(r)) {
+                origins++; check(Negotiates(r), "every retry retains cloud negotiation");
+                if (origins > 1) check(r.Headers.Contains("X-DNF90-Refresh-Link"), "provider failures request a fresh link");
+                return Redirect("https://cdn.baidupcs.com/file?attempt=" + origins);
             }
-            if (origins > 1) return new(HttpStatusCode.ServiceUnavailable);
+            if (origins == 2) return new(HttpStatusCode.ServiceUnavailable);
+            if (origins > 2) return Payload(r);
             var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new ChunkStream(bytes, 5, failAfterFirst: true)) };
             response.Content.Headers.ContentLength = bytes.Length; return response;
-        }))
-        {
-            check(File.ReadAllBytes(await client.Download(release, Cache(), null, default)).SequenceEqual(bytes) && origins == 3 && fallback,
-                "interruption and unavailable provider fall back to default bytes with final hash check");
-        }
+        })) check(File.ReadAllBytes(await client.Download(release, Cache(), null, default)).SequenceEqual(bytes) && origins == 3,
+                "interruption and unavailable provider re-resolve with Range and final hash verification");
 
         foreach (var bad in new[] { "http://cdn.baidupcs.com/file", "https://cdn.baidupcs.com.evil.test/file", "https://evilbaidupcs.com/file", "https://evil.test/file", "https://user:password@cdn.baidupcs.com/file", "https://cdn.baidupcs.com:444/file", "https://cdn.baidupcs.com/file#fragment", root.ApiUrl + "/api/account/login" })
         {
@@ -236,10 +231,13 @@ internal static class LauncherBundleDownloadChecks
         using (var client = Client(_ => { calls++; throw new HttpRequestException("https://cdn.baidupcs.com/?secret=never-log-this"); }))
         {
             try { await client.Download(release, Cache(), null, default); throw new Exception("Network failure ignored"); }
-            catch (IOException e) { check(calls == 3 && e.InnerException is null && !e.ToString().Contains("never-log-this"), "bounded retries strip sensitive URLs from public errors"); }
+            catch (IOException e) { check(calls == 6 && e.InnerException is null && !e.ToString().Contains("never-log-this"), "bounded retries strip sensitive URLs from public errors"); }
         }
-        using (var client = Client(r => Negotiates(r) ? new(HttpStatusCode.ServiceUnavailable) : Redirect("https://cdn.baidupcs.com/file")))
-            await Reject(() => client.Download(release, Cache(), null, default), "default byte fallback refuses redirects");
+        calls = 0;
+        using (var client = Client(r => { calls++; check(Negotiates(r), "unavailable gateway never triggers header-stripping fallback"); return new(HttpStatusCode.ServiceUnavailable); })) {
+            try { await client.Download(release, Cache(), null, default); throw new Exception("unavailable gateway accepted"); }
+            catch (IOException) { check(calls == 6, "gateway failures exhaust bounded retries without origin fallback"); }
+        }
 
         cache = Cache();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

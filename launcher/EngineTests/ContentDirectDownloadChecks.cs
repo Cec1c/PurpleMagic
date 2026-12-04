@@ -40,11 +40,11 @@ internal static class ContentDirectDownloadChecks
         using var fallback=new LauncherBundleDownloader(root,new Handler(r=>
         {
             attempts++;
-            if(attempts<3){check((attempts==1)==!r.Headers.Contains("X-DNF90-Refresh-Link"),"expired link retry requests fresh resolution");return new(HttpStatusCode.Forbidden);}
-            check(!r.Headers.Contains(LauncherBundleDownloader.CapabilityHeader),"content fallback retains old byte protocol");return new(HttpStatusCode.OK){Content=new ByteArrayContent(blob)};
-        }));
+            if(attempts<3){check(!r.Headers.Contains("X-DNF90-Refresh-Link"),"origin failure does not request a provider refresh");return new(HttpStatusCode.Forbidden);}
+            check(r.Headers.Contains(LauncherBundleDownloader.CapabilityHeader),"content retries always negotiate cloud transport");return new(HttpStatusCode.OK){Content=new ByteArrayContent(blob)};
+        }), timing: new() { Delay = (_, token) => Task.Delay(1, token) });
         await fallback.DownloadContent(release,file,partial,null,default);
-        check(attempts==3 && File.ReadAllBytes(partial).SequenceEqual(blob),"expired provider falls back with identical hash");
+        check(attempts==3 && File.ReadAllBytes(partial).SequenceEqual(blob),"public direct gateway recovers without removing negotiation headers");
         File.Delete(partial);
         using var bad=new LauncherBundleDownloader(root,new Handler(_=>new(HttpStatusCode.OK){Content=new ByteArrayContent(new byte[blob.Length])}));
         try {await bad.DownloadContent(release,file,partial,null,default);throw new Exception("bad hash accepted");}

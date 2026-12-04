@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-var bundlePath = regexp.MustCompile(`^/launcher/v2/bundles/([a-f0-9]{64})\.zip$`)
+var bundlePath = regexp.MustCompile(`^/launcher(?:/anticheat)?/v2/bundles/([a-f0-9]{64})\.zip$`)
 var versionPattern = regexp.MustCompile(`^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$`)
 
 func versionAfter(a, b string) bool {
@@ -117,11 +117,12 @@ func (h *Hub) uploadBundle(w http.ResponseWriter, r *http.Request) {
 		failure(w, 409, "登录器版本必须递增")
 		return
 	}
-	h.state.Published.Launcher = &Bundle{Version: version, URL: strings.TrimRight(h.profile.ApiURL, "/") + "/launcher/v2/bundles/" + sha + ".zip", Size: size, SHA256: sha}
+	h.state.Published.Launcher = &Bundle{Version: version, URL: strings.TrimRight(h.profile.ApiURL, "/") + h.cfg.PublicPrefix + "/bundles/" + sha + ".zip", Size: size, SHA256: sha}
 	// Publish the compiled account-binding policy with the new launcher, while
 	// preserving the current game endpoints and signed content compatibility.
 	h.state.Published.Profile.EnableQQBinding = h.profile.EnableQQBinding
 	h.state.Published.Profile.RequireQQBinding = h.profile.RequireQQBinding
+	h.state.Published.Profile.DownloadTransportPolicy = h.profile.DownloadTransportPolicy
 	h.state.Published.Sequence++
 	if e = h.save(); e != nil {
 		h.state.Published = previous
@@ -132,16 +133,23 @@ func (h *Hub) uploadBundle(w http.ResponseWriter, r *http.Request) {
 }
 func (h *Hub) serveBundle(w http.ResponseWriter, r *http.Request) bool {
 	match := bundlePath.FindStringSubmatch(r.URL.Path)
-	if match == nil {
+	if match == nil || !strings.HasPrefix(r.URL.Path, h.cfg.PublicPrefix+"/bundles/") {
 		return false
 	}
-	path := filepath.Join(h.cfg.DataDir, "bundles", match[1]+".zip")
-	info, e := os.Lstat(path)
-	if e != nil || !info.Mode().IsRegular() {
+	h.mu.Lock()
+	current := h.state.Published.Launcher
+	h.mu.Unlock()
+	if current == nil || current.SHA256 != match[1] || current.Size <= 0 {
 		http.NotFound(w, r)
 		return true
 	}
-	if h.openlist.Redirect(w, r, match[1], info.Size()) || h.baidu.Redirect(w, r, match[1], info.Size()) {
+	path := filepath.Join(h.cfg.DataDir, "bundles", match[1]+".zip")
+	info, e := os.Lstat(path)
+	if e != nil || !info.Mode().IsRegular() || info.Size() != current.Size {
+		http.NotFound(w, r)
+		return true
+	}
+	if h.routeCloudArtifact(w, r, match[1], info.Size()) {
 		return true
 	}
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")

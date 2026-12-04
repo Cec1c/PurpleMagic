@@ -26,6 +26,7 @@ const Product = "DNF90-Flutter"
 const MaxManifest = 8 << 20
 
 type Config struct {
+	PublicPrefix     string                   `json:"public_prefix,omitempty"`
 	OpenList         *openlistdelivery.Config `json:"openlist_delivery,omitempty"`
 	Baidu            *baidudelivery.Config    `json:"baidu_delivery,omitempty"`
 	AdminListen      string                   `json:"admin_listen"`
@@ -37,6 +38,7 @@ type Config struct {
 	GMPassword       string                   `json:"gm_password,omitempty"`
 }
 type Profile struct {
+	DownloadTransportPolicy string   `json:"DownloadTransportPolicy,omitempty"`
 	EnableQQBinding         bool     `json:"EnableQQBinding,omitempty"`
 	RequireQQBinding        bool     `json:"RequireQQBinding,omitempty"`
 	ApiURL                  string   `json:"ApiUrl"`
@@ -55,6 +57,11 @@ type Profile struct {
 }
 
 func (p Profile) validateDirectory() error {
+	switch p.DownloadTransportPolicy {
+	case "", "direct-or-cloud", "cloud-only":
+	default:
+		return errors.New("invalid download transport policy")
+	}
 	if p.MinimumLauncherVersion != "" && !versionPattern.MatchString(p.MinimumLauncherVersion) {
 		return errors.New("invalid minimum launcher version")
 	}
