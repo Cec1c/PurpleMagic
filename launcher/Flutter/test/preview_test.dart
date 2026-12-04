@@ -234,6 +234,8 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('diagnostics-settings')));
     await tester.tap(find.byKey(const Key('diagnostics-settings')));
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('doctor-advanced')));
+    await tester.pumpAndSettle();
     expect(find.text('已关闭'), findsOneWidget);
     await tester.tap(find.byKey(const Key('diagnostics-toggle')));
     await tester.pumpAndSettle();
@@ -282,6 +284,8 @@ void main() {
     final model = LauncherController(client: fake);
     await start(tester, controller: model, size: const Size(1000, 620));
     await tester.tap(find.byKey(const Key('diagnostics-active')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('doctor-advanced')));
     await tester.pumpAndSettle();
     expect(find.text('提升诊断权限'), findsOneWidget);
     await screenshot(tester, 'diagnostics-permission');
@@ -347,6 +351,8 @@ void main() {
       final model = LauncherController(client: fake);
       await start(tester, controller: model);
       await tester.tap(find.byKey(const Key('diagnostics-active')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('doctor-advanced')));
       await tester.pumpAndSettle();
       expect(find.text('问题类型'), findsNothing);
       expect(find.text('标记刚才的问题'), findsNothing);

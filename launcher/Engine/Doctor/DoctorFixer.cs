@@ -27,7 +27,7 @@ internal sealed class DoctorFixer
     internal static bool Matches(DoctorProcess expected, DoctorProcess current, bool sameUser) => sameUser &&
         expected.Pid == current.Pid && expected.Created == current.Created &&
         Path.GetFullPath(expected.Path).Equals(Path.GetFullPath(current.Path), StringComparison.OrdinalIgnoreCase);
-    private static Process OpenVerified(DoctorProcess expected)
+    internal static Process OpenVerified(DoctorProcess expected)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         var process = Process.GetProcessById(expected.Pid);
@@ -103,6 +103,7 @@ internal sealed class DoctorFixer
                 }
                 install = InstallGate(Install);
                 if (PortableCache is not null) ValidatePortable(Install, PortableCache);
+                SafeFiles.NoLinks(Path.Combine(client, ".dnf90-update", "update.lock"));
                 Client = new(client);
             } catch { Dispose(); throw; }
         }
@@ -121,10 +122,10 @@ internal sealed class DoctorFixer
         if (metadata.RootElement.GetProperty("product").GetString() != "DNF90-Portable-v1" || metadata.RootElement.GetProperty("payloadSha256").GetString() != hash ||
             !Version.TryParse(metadata.RootElement.GetProperty("version").GetString(), out _)) throw new InvalidDataException("便携目录归属无法确认。");
     }
-    internal static DoctorFixReceipt Clean(DoctorContext context, string? install = null, string? cache = null)
+    internal static DoctorFixReceipt Clean(DoctorContext context, string? install = null, string? cache = null, Action? requireNoGames = null)
     {
         using var locks = new RepairLocks(context.ClientDirectory, install ?? InstallRoot, cache ?? CacheRoot);
-        LauncherEngine.RequireNoGames();
+        (requireNoGames ?? LauncherEngine.RequireNoGames)();
         var journal = Path.Combine(locks.Install, ".launcher-update.json"); SafeFiles.NoLinks(journal);
         if (File.Exists(journal)) BundleProcesses.RequireExclusive(Path.Combine(locks.Install, "app"));
         locks.Client.Recover();
@@ -146,12 +147,16 @@ internal sealed class DoctorFixer
             void Walk(string directory, int depth) {
                 if (depth > 16 || ++count > 2000) throw new InvalidDataException("孤儿目录超过安全检查上限，已保留。");
                 SafeFiles.NoLinks(directory);
+                var changed = Directory.GetLastWriteTimeUtc(directory);
+                var entries = Directory.EnumerateFileSystemEntries(directory).Take(2001).ToArray();
+                if (entries.Length > 2000) throw new InvalidDataException("孤儿目录超过安全检查上限，已保留。");
                 // Read + DELETE, sharing DELETE only; active files, modules and cwd
                 // handles must release first. Keep the namespace pinned until rename.
-                var handle = CreateFile(directory, 0x80010000, 4, 0, 3, 0x02200000, 0);
+                var handle = CreateFile(Extended(directory), 0x80010000, 4, 0, 3, 0x02200000, 0);
                 if (handle.IsInvalid) { handle.Dispose(); throw new IOException("缓存目录仍被占用，已保留。"); }
                 held.Add(handle); SafeFiles.NoLinks(directory);
-                foreach (var entry in Directory.EnumerateFileSystemEntries(directory)) {
+                if (Directory.GetLastWriteTimeUtc(directory) != changed) throw new IOException("缓存目录在检查时变化，已保留。");
+                foreach (var entry in entries) {
                     SafeFiles.NoLinks(entry);
                     if (Directory.Exists(entry)) Walk(entry, depth + 1);
                     else {
@@ -161,10 +166,32 @@ internal sealed class DoctorFixer
                 }
             }
             Walk(stage, 0);
-            Directory.Move(stage, stage + ".quarantine-" + Guid.NewGuid().ToString("N"));
+            // Windows refuses a directory rename while any child handle is open,
+            // including our own. Release only those handles after the exclusive
+            // reference check. The prepare lock and root handle stay held; the
+            // kernel rename refuses newly opened child references as well.
+            foreach (var child in held.Skip(1)) child.Dispose();
+            // Rename through the already verified DELETE-capable directory handle;
+            // reopening by name would conflict with our own deny-read lock.
+            var target = Path.GetFullPath(stage + ".quarantine-" + Guid.NewGuid().ToString("N"));
+            SafeFiles.NoLinks(target);
+            var bytes = System.Text.Encoding.Unicode.GetBytes(Extended(target));
+            var offset = IntPtr.Size == 8 ? 20 : 12;
+            var buffer = Marshal.AllocHGlobal(offset + bytes.Length + 2);
+            try {
+                for (var n = 0; n < offset; n++) Marshal.WriteByte(buffer, n, 0);
+                Marshal.WriteInt32(buffer, offset - 4, bytes.Length);
+                Marshal.Copy(bytes, 0, buffer + offset, bytes.Length);
+                Marshal.WriteInt16(buffer, offset + bytes.Length, 0);
+                if (!SetFileInformationByHandle((SafeFileHandle)held[0], 3, buffer, (uint)(offset + bytes.Length + 2)))
+                    throw new IOException("孤儿目录仍被引用，未隔离。", new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()));
+            } finally { Marshal.FreeHGlobal(buffer); }
         } finally { foreach (var handle in held) handle.Dispose(); }
     }
+    private static string Extended(string path) => path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path : path.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + path[2..] : @"\\?\" + path;
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool TerminateProcess(nint process, uint code);
     [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern SafeFileHandle CreateFile(string name, uint access, uint share, nint security, uint creation, uint flags, nint template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetFileInformationByHandle(SafeFileHandle file, int informationClass, nint information, uint size);
 }

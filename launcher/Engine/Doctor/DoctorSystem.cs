@@ -27,7 +27,7 @@ internal static class DoctorSystem
 $ErrorActionPreference='Stop'; $q=[Console]::In.ReadToEnd()|ConvertFrom-Json
 $d=$false; $a=$false; $blocked=$false; $third=$false
 try { $events=Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational';Id=1116,1117,1121,1122,1123,1124;StartTime=(Get-Date).AddDays(-7)} -MaxEvents 256 -ErrorAction Stop; $d=$true
- foreach($e in $events){if($e.ToXml().IndexOf($q.exePath,[StringComparison]::OrdinalIgnoreCase)-ge 0){$blocked=$true}}
+ foreach($e in $events){if($e.Id -notin 1122,1124 -and $e.ToXml().IndexOf($q.exePath,[StringComparison]::OrdinalIgnoreCase)-ge 0){$blocked=$true}}
 } catch {if($_.FullyQualifiedErrorId -like 'NoMatchingEventsFound*'){$d=$true}}
 try {$products=@(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction Stop);$a=$true;foreach($p in $products){if($p.displayName -notlike '*Defender*'){$third=$true}}}catch{}
 @{defenderAvailable=$d;antivirusAvailable=$a;blocked=$blocked;thirdParty=$third}|ConvertTo-Json -Compress

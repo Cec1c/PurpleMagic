@@ -17,7 +17,7 @@ public sealed record DoctorReport(string ScanId, string StartedUtc, string? Comp
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record DoctorFixRequest(string Action, bool Confirmed = false, string? ConfirmationId = null);
 internal sealed record DoctorContext(PlayerProfile Profile, string ClientDirectory, string StateRoot, ContentRelease? Content,
-    DiagnosticStatus Diagnostics, string? RecentFailure = null, DiagnosticGrant? NetcheckGrant = null);
+    DiagnosticStatus Diagnostics, string? RecentFailure = null, DiagnosticGrant? NetcheckGrant = null, string? FocusedCheck = null);
 internal sealed record DoctorCheck(string Id, string Title, Func<CancellationToken, Task<DoctorCard>> Run);
 internal sealed record SecurityFacts(bool DefenderAvailable, bool AntivirusAvailable, bool Blocked, bool ThirdParty);
 internal sealed record DoctorProcess(int Pid, long Created, string Path, bool Responding);

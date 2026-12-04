@@ -26,12 +26,28 @@ internal static class RuntimeAndProcessCheck
         }
         return found.ToArray();
     }
-    internal static DoctorCard Processes(DoctorContext c)
+    internal static DoctorCard Processes(DoctorContext c, string? installation = null)
     {
         var drive=new DriveInfo(Path.GetPathRoot(c.StateRoot)!); var free=drive.AvailableFreeSpace;
         var count=GameProcesses(c.ClientDirectory).Length;
-        return DoctorText.Card("06_process","残留进程与磁盘空间",free<300L*1024*1024?"error":free<1024L*1024*1024||count>0?"warning":"passed",
-            $"系统缓存所在磁盘剩余 {free/(1024*1024)} MiB；匹配到 {count} 个游戏进程。窗口无响应不代表可以强制结束。","close_processes","clean_cache");
+        var install=installation??DoctorFixer.InstallRoot;
+        var locks=new[]{Path.Combine(c.ClientDirectory,".dnf90-update","update.lock"),Path.Combine(install,".launcher-install.lock")};
+        var locked=locks.Any(LockBusy);
+        var pending=File.Exists(Path.Combine(c.ClientDirectory,".dnf90-update","journal.json"))||File.Exists(Path.Combine(install,".launcher-update.json"));
+        var stages=0; var hash=Path.GetFileName(install);var parent=Path.GetDirectoryName(install)!;
+        if(Trust.Hash(hash)&&string.Equals(parent,Path.TrimEndingDirectorySeparator(DoctorFixer.CacheRoot),StringComparison.OrdinalIgnoreCase)) {
+            locked|=LockBusy(Path.Combine(parent,"."+hash+".prepare.lock"));
+            stages=Directory.EnumerateDirectories(parent,hash+".stage-*",SearchOption.TopDirectoryOnly).Take(64).Count();
+        }
+        return DoctorText.Card("06_process","残留进程与磁盘空间",free<300L*1024*1024?"error":free<1024L*1024*1024||count>0||locked||pending||stages>0?"warning":"passed",
+            $"系统缓存所在磁盘剩余 {free/(1024*1024)} MiB；匹配到 {count} 个游戏进程，{stages} 个待检查缓存。窗口无响应不代表可以强制结束。"+
+            (locked?"更新锁被占用，请等待更新完成。":pending?"存在未完成更新事务，请先恢复。":""),locked?[]:pending?["clean_cache"]:["close_processes","clean_cache"]);
+    }
+    internal static bool LockBusy(string path)
+    {
+        SafeFiles.NoLinks(path);if(!File.Exists(path))return false;
+        try { using var probe=new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.None); return false; }
+        catch(IOException error) when((error.HResult&0xffff) is 32 or 33) { return true; }
     }
     internal static DoctorCard Configuration(DoctorContext c)
     {

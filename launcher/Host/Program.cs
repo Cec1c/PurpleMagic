@@ -49,7 +49,9 @@ async Task Dispatch(Request request)
         switch (request.Method)
         {
             case "initialize": break;
-            case "doctorRun": await engine.RunDoctor(); break;
+            case "doctorRun":
+                await engine.RunDoctor(request.Args.TryGetProperty("lastFailureStage", out var stage) ? stage.GetString() : null,
+                    request.Args.TryGetProperty("lastFailureCode", out var code) ? code.GetString() : null); break;
             case "doctorFix":
                 var fix = await engine.FixDoctor(request.Args.Deserialize(WireJson.Default.DoctorFixRequest) ?? throw new InvalidDataException());
                 Respond(new(request.Id, true, State: engine.State, DoctorFix: fix)); return;

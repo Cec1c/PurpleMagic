@@ -80,9 +80,10 @@ internal static class DoctorUdp
         if(token.IsCancellationRequested||sent<3)return DoctorText.Skip(id,title,"本次体检预算耗尽，未完成三个探针包，已跳过。");
         if(flags.Count==0)return DoctorText.Card(id,title,"error","三个 UDP 探针均未收到有效认证响应，请检查分流或防火墙。");
         var game=g.comparison_scope=="game_tcp_session"&&flags.All(x=>(x&4)!=0);
+        var http=flags.All(x=>(x&1)!=0);
         var mismatch=flags.Any(x=>(x&1)!=0&&(x&2)==0||game&&(x&4)!=0&&(x&8)==0);
-        var message=$"UDP 认证响应 {flags.Count}/3。"+(game?"已比对局内游戏 TCP/UDP 出口。":"仅完成登录前 HTTP/UDP 比对；局内同源性未检查，请进入游戏后复核。")+
+        var message=$"UDP 认证响应 {flags.Count}/3。"+(game?"已比对局内游戏 TCP/UDP 出口。":http?"仅完成登录前 HTTP/UDP 比对；局内同源性未检查，请进入游戏后复核。":"服务端未完成出口比对，局内同源性未检查。")+
             (mismatch?" 检测到出口不一致。":"")+(flags.Any(x=>(x&16)!=0)?" 已验证至游戏服链路，独立远端中继实态以局内上下文为准。":"");
-        return DoctorText.Card(id,title,mismatch?"error":flags.Count<3?"warning":"passed",message);
+        return DoctorText.Card(id,title,mismatch?"error":flags.Count<3||!game&&!http?"warning":"passed",message);
     }
 }

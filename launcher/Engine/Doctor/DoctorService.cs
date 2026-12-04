@@ -1,5 +1,3 @@
-using System.Collections.Concurrent;
-
 namespace Dnf90.Launcher.Doctor;
 
 // One in-flight unit per key: a slow OS/filesystem provider cannot accumulate
@@ -16,14 +14,14 @@ internal sealed class DoctorSingleFlight
                 return DoctorText.Skip(check.Id, check.Title, "上一次系统检查仍未结束，已跳过重复请求。");
             task = active[check.Id] = Task.Run(async () => {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timeout.CancelAfter(1800);
+            timeout.CancelAfter(check.Id is "03_security" or "04_firewall" ? 1450 : 1800);
             try { return await check.Run(timeout.Token); }
             catch (Exception) { return DoctorText.Skip(check.Id, check.Title); }
             });
         }
         void Remove() { lock (gate) if (active.GetValueOrDefault(check.Id) == task) active.Remove(check.Id); }
         _ = task.ContinueWith(_ => Remove(), TaskScheduler.Default);
-        try { return await task.WaitAsync(TimeSpan.FromMilliseconds(1950), token); }
+        try { return await task.WaitAsync(TimeSpan.FromMilliseconds(check.Id is "03_security" or "04_firewall" ? 1500 : 1950), token); }
         catch (Exception) { return DoctorText.Skip(check.Id, check.Title); }
         finally { if (task.IsCompleted) Remove(); }
     }
@@ -35,8 +33,8 @@ public sealed class DoctorService
     private Task<DoctorReport>? running;
     public DoctorReport? Latest { get; private set; }
     public event Action? Changed;
-    internal Task<DoctorReport> Run(DoctorContext context, CancellationToken token = default) => Run(BuildChecks(context), token);
-    internal Task<DoctorReport> Run(DoctorCheck[] checks, CancellationToken token = default)
+    internal Task<DoctorReport> Run(DoctorContext context, CancellationToken token = default) => Run(BuildChecks(context), token, context.FocusedCheck);
+    internal Task<DoctorReport> Run(DoctorCheck[] checks, CancellationToken token = default, string? focusedCheck = null)
     {
         lock (gate) {
             if (running is { IsCompleted: false }) return running;
@@ -45,7 +43,7 @@ public sealed class DoctorService
             running = Task.Run(async () => {
                 await Task.WhenAll(checks.Select(async check => {
                     var card = await flight.Run(check, token);
-                    lock (gate) Latest = Latest! with { Cards = Latest.Cards.Append(card).OrderBy(c => DoctorText.Rank(c.Status)).ThenBy(c => c.Id, StringComparer.Ordinal).ToArray() };
+                    lock (gate) Latest = Latest! with { Cards = Latest.Cards.Append(card).OrderBy(c => DoctorText.Rank(c.Status)).ThenBy(c => c.Id == focusedCheck ? 0 : 1).ThenBy(c => c.Id, StringComparer.Ordinal).ToArray() };
                     Changed?.Invoke();
                 }));
                 lock (gate) Latest = Latest! with { Running = false, CompletedUtc = DateTimeOffset.UtcNow.ToString("O") };

@@ -7,8 +7,14 @@ import 'launcher_controller.dart';
 import 'diagnostics_panel.dart';
 
 class DoctorPanel extends StatefulWidget {
-  const DoctorPanel({super.key, required this.model});
+  const DoctorPanel({
+    super.key,
+    required this.model,
+    this.lastFailureStage,
+    this.lastFailureCode,
+  });
   final LauncherController model;
+  final String? lastFailureStage, lastFailureCode;
   @override
   State<DoctorPanel> createState() => _DoctorPanelState();
 }
@@ -16,7 +22,7 @@ class DoctorPanel extends StatefulWidget {
 class _DoctorPanelState extends State<DoctorPanel> {
   static const channel = MethodChannel('dnf90.preview/window');
   String feedback = '', exported = '';
-  bool working = false;
+  bool working = false, confirming = false;
   final actions = const {
     'firewall_allow': '添加专用放行规则',
     'firewall_undo': '撤销自建规则',
@@ -31,7 +37,7 @@ class _DoctorPanelState extends State<DoctorPanel> {
   @override
   void initState() {
     super.initState();
-    if (widget.model.doctor.isEmpty) {
+    if (widget.model.doctor.isEmpty || widget.lastFailureStage != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(run());
       });
@@ -39,30 +45,58 @@ class _DoctorPanelState extends State<DoctorPanel> {
   }
 
   Future<void> run() async {
-    await widget.model.diagnosticAction('doctorRun');
+    await widget.model.diagnosticAction('doctorRun', {
+      if (widget.lastFailureStage != null)
+        'lastFailureStage': widget.lastFailureStage,
+      if (widget.lastFailureCode != null)
+        'lastFailureCode': widget.lastFailureCode,
+    });
   }
 
-  Future<bool> confirm(String title, String message) async =>
-      await showDialog<bool>(
-        context: context,
-        barrierDismissible: false,
-        builder: (context) => AlertDialog(
-          title: Text(title),
-          content: SingleChildScrollView(child: Text(message)),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('取消'),
+  Future<bool> confirm(String title, String message) async {
+    setState(() => confirming = true);
+    try {
+      return await showDialog<bool>(
+            context: context,
+            barrierDismissible: false,
+            builder: (context) => AlertDialog(
+              title: Text(title),
+              content: SingleChildScrollView(child: Text(message)),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text('取消'),
+                ),
+                FilledButton(
+                  key: const Key('doctor-confirm'),
+                  onPressed: () => Navigator.pop(context, true),
+                  child: const Text('确认执行'),
+                ),
+              ],
             ),
-            FilledButton(
-              key: const Key('doctor-confirm'),
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('确认执行'),
-            ),
-          ],
-        ),
-      ) ==
-      true;
+          ) ==
+          true;
+    } finally {
+      if (mounted) setState(() => confirming = false);
+    }
+  }
+
+  Future<void> deepCapture(bool enabled) async {
+    if (enabled &&
+        !await confirm(
+          '开启后续启动的闪退深度抓栈？',
+          '将记录启动、连接和服务器提供的角色信息，并在后续游戏启动时读取异常寄存器、调用栈及最多 64 字节代码。权限不足时 Windows 会请求管理员授权。日志保存在本机，仅由你手动导出。',
+        )) {
+      return;
+    }
+    if (!mounted) return;
+    await widget.model.diagnosticPreferences(
+      deepCapture: enabled,
+      enabled: enabled ? true : null,
+      consent: enabled ? 3 : null,
+    );
+  }
+
   Future<void> act(String action) async {
     if (working || widget.model.diagnosticBusy) return;
     setState(() {
@@ -237,6 +271,9 @@ class _DoctorPanelState extends State<DoctorPanel> {
       final cards = (report['cards'] as List? ?? [])
           .cast<Map<String, dynamic>>()
           .toList();
+      final originalOrder = {
+        for (var i = 0; i < cards.length; i++) cards[i]['id']: i,
+      };
       int rank(Object? value) => switch (value) {
         'error' => 0,
         'warning' => 1,
@@ -245,7 +282,9 @@ class _DoctorPanelState extends State<DoctorPanel> {
       };
       cards.sort((a, b) {
         final order = rank(a['status']).compareTo(rank(b['status']));
-        return order != 0 ? order : '${a['id']}'.compareTo('${b['id']}');
+        return order != 0
+            ? order
+            : originalOrder[a['id']]!.compareTo(originalOrder[b['id']]!);
       });
       final running = report['running'] == true;
       final busy = working || model.diagnosticBusy || running || model.busy;
@@ -321,7 +360,7 @@ class _DoctorPanelState extends State<DoctorPanel> {
                   ),
                 ],
               ),
-              if (running || working || model.diagnosticBusy)
+              if (!confirming && (running || working || model.diagnosticBusy))
                 const LinearProgressIndicator(minHeight: 2),
               if (feedback.isNotEmpty || model.diagnosticError.isNotEmpty)
                 Padding(
@@ -377,6 +416,16 @@ class _DoctorPanelState extends State<DoctorPanel> {
                           SizedBox(
                             height: 420,
                             child: DiagnosticsPanel(model: model),
+                          ),
+                          SwitchListTile(
+                            key: const Key('doctor-deep-capture'),
+                            title: const Text('后续启动启用闪退深度抓栈'),
+                            subtitle: const Text(
+                              '默认关闭 · 可能请求 UAC；已运行游戏可使用上方会话权限按钮',
+                              style: TextStyle(fontSize: 11),
+                            ),
+                            value: model.attachCrashDebugger,
+                            onChanged: busy ? null : deepCapture,
                           ),
                         ],
                       ),

@@ -23,7 +23,7 @@ internal static class NetworkAndUdpCheck
     internal static async Task<DoctorCard> Channel(DoctorContext c,CancellationToken token)
     {
         try { var result=await ChannelProbe.Check(c.Profile,cancellation:token); return DoctorText.Card("09_channel","游戏频道 TCP 入口","passed",result.Message); }
-        catch(InvalidOperationException error) { return DoctorText.Card("09_channel","游戏频道 TCP 入口","error",error.Message); }
+        catch(InvalidOperationException error) { token.ThrowIfCancellationRequested(); return DoctorText.Card("09_channel","游戏频道 TCP 入口","error",error.Message); }
     }
     internal static DoctorCard Adapters()
     {
@@ -32,6 +32,6 @@ internal static class NetworkAndUdpCheck
         using var settings=Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Internet Settings");
         var proxy=settings?.GetValue("ProxyEnable") is int n&&n!=0||settings?.GetValue("AutoConfigURL") is string {Length:>0};
         var risk=proxy||active.Length>1||active.Any(x=>new[]{"tun","tap","vpn","加速"}.Any(k=>(x.Name+" "+x.Description).Contains(k,StringComparison.OrdinalIgnoreCase)));
-        return DoctorText.Card("10_network","网卡 / VPN / 代理",risk?"warning":"passed",risk?"发现代理、虚拟网卡或多网卡，可能影响出口一致性；请自行核对分流设置。":"未发现明显的多出口或代理配置。");
+        return DoctorText.Card("10_network","网卡 / VPN / 代理",risk?"warning":"passed",risk?"发现代理、虚拟网卡或多网卡。活动网卡："+string.Join("、",active.Take(4).Select(x=>x.Name))+"。请自行核对分流设置。":"未发现明显的多出口或代理配置。");
     }
 }

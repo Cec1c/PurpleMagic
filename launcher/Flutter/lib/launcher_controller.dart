@@ -205,6 +205,7 @@ class LauncherController extends ChangeNotifier {
   String clientDirectory = '', account = '';
   bool rememberAccount = true;
   bool diagnosticsEnabled = false, diagnosticBusy = false;
+  bool attachCrashDebugger = false;
   int diagnosticConsentVersion = 0;
   String diagnosticType = 'auto';
   Map<String, dynamic> diagnostics = const {};
@@ -276,6 +277,7 @@ class LauncherController extends ChangeNotifier {
     final diagnosticPrefs = prefs['diagnostics'] as Map<String, dynamic>? ?? {};
     diagnosticsEnabled = diagnosticPrefs['enabled'] != false;
     diagnosticConsentVersion = diagnosticPrefs['consentVersion'] as int? ?? 0;
+    attachCrashDebugger = diagnosticPrefs['attachCrashDebugger'] == true;
     diagnosticType = diagnosticPrefs['problemType'] as String? ?? 'auto';
     diagnostics = state['diagnostics'] as Map<String, dynamic>? ?? const {};
     doctor = state['doctor'] as Map<String, dynamic>? ?? const {};
@@ -352,6 +354,7 @@ class LauncherController extends ChangeNotifier {
     bool? effects,
     bool? check,
     bool? diagnosticEnabled,
+    bool? deepCapture,
     int? diagnosticConsent,
     int? antiCheatConsent,
     String? problemType,
@@ -367,6 +370,7 @@ class LauncherController extends ChangeNotifier {
         'enabled': diagnosticEnabled ?? diagnosticsEnabled,
         'consentVersion': diagnosticConsent ?? diagnosticConsentVersion,
         'problemType': problemType ?? diagnosticType,
+        'attachCrashDebugger': deepCapture ?? attachCrashDebugger,
       },
     });
   }
@@ -402,6 +406,7 @@ class LauncherController extends ChangeNotifier {
   }
 
   Future<void> diagnosticPreferences({
+    bool? deepCapture,
     bool? enabled,
     String? type,
     int? consent,
@@ -412,6 +417,7 @@ class LauncherController extends ChangeNotifier {
     notifyListeners();
     try {
       await save(
+        deepCapture: deepCapture,
         diagnosticEnabled: enabled,
         problemType: type,
         diagnosticConsent: consent,

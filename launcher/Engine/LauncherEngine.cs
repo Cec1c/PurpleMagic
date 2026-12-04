@@ -493,15 +493,25 @@ public sealed class LauncherEngine : IDisposable
     public Task ElevateDiagnostics(string sessionId) => diagnostics.Elevate(sessionId);
     public void RecordDiagnosticError(Exception error) { recentFailure = DoctorText.Clean(FormatUserError(error)); diagnostics.Failure("operation_error", error); }
     private DoctorContext DoctorContext() => new(Profile, preferences.ClientDirectory, stateRoot, bootstrap?.Content, diagnostics.Status,
-        recentFailure ?? previousUpdateFailure, doctorGame is { HasExited: false } ? doctorGrant : null);
-    public async Task<DoctorReport> RunDoctor()
+        recentFailure ?? previousUpdateFailure, doctorGame is not null && !HasProcessExited(doctorGame) ? doctorGrant : null);
+    public async Task<DoctorReport> RunDoctor(string? lastFailureStage = null, string? lastFailureCode = null)
     {
         if (!await operation.WaitAsync(0)) throw new InvalidOperationException("当前操作完成后再运行体检。");
-        try { return await doctor.Run(DoctorContext()); }
+        try {
+            var context = DoctorContext();
+            if (lastFailureStage is "login" or "update" or "launch" or "channel") {
+                var code = System.Text.RegularExpressions.Regex.IsMatch(lastFailureCode ?? "", @"\A(?:C0[1-4]|G01|225|740|126|193|577|0x[0-9a-fA-F]{8})\z") ? lastFailureCode : "";
+                var focus = code == "225" ? "03_security" : code is "C01" or "C02" or "C03" or "C04" or "G01" ? "09_channel" : code is "126" or "193" ? "05_runtime" : lastFailureStage == "update" ? "02_files" : "12_recent";
+                context = context with { FocusedCheck = focus, RecentFailure = context.RecentFailure ?? "最近一次操作失败" + (code == "" ? "。" : "，错误码 " + code + "。") };
+            }
+            return await doctor.Run(context);
+        }
         finally { operation.Release(); }
     }
     public async Task<DoctorFixReceipt> FixDoctor(DoctorFixRequest request)
     {
+        if (request.Action is not ("close_processes" or "clean_cache" or "reset_config" or "repair_client" or "firewall_allow" or "firewall_undo"))
+            throw new InvalidDataException("未知诊断修复操作。");
         if (!await operation.WaitAsync(0)) throw new InvalidOperationException("当前操作完成后再执行修复。");
         DoctorFixReceipt receipt;
         try {

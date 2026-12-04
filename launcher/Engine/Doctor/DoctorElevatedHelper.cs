@@ -13,7 +13,7 @@ public static class DoctorElevatedHelper
     private const string Prefix="PurpleMagic.Doctor.";
     internal static bool ValidArguments(string[] args)=>args.Length==4&&args[0]=="--doctor-fix"&&args[1].StartsWith(Prefix,StringComparison.Ordinal)&&
         args[1].Length==Prefix.Length+32&&Guid.TryParseExact(args[1][Prefix.Length..],"N",out _)&&int.TryParse(args[2],out var pid)&&pid>0&&long.TryParse(args[3],out var time)&&time>0;
-    internal static async Task<DoctorFixReceipt> Start(DoctorFirewallPlan plan)
+    internal static async Task<DoctorFixReceipt> Start(DoctorFirewallPlan plan, Func<ProcessStartInfo,Process?>? launch = null)
     {
         if(!OperatingSystem.IsWindows())throw new PlatformNotSupportedException();
         DoctorFirewall.ValidatePlan(plan,DateTimeOffset.UtcNow);
@@ -22,7 +22,7 @@ public static class DoctorElevatedHelper
         var start=new ProcessStartInfo(Environment.ProcessPath!){UseShellExecute=true,Verb="runas",WindowStyle=ProcessWindowStyle.Hidden};
         foreach(var arg in new[]{"--doctor-fix",name,parent.Id.ToString(),parent.StartTime.ToUniversalTime().ToFileTimeUtc().ToString()})start.ArgumentList.Add(arg);
         try {
-            using var child=Process.Start(start)??throw new IOException();using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(55));
+            using var child=(launch??Process.Start)(start)??throw new IOException();using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(55));
             await pipe.WaitForConnectionAsync(timeout.Token);
             if(!GetNamedPipeClientProcessId(pipe.SafePipeHandle,out var peer)||peer!=child.Id||!SameUser(child)||child.SessionId!=parent.SessionId||
                 !string.Equals(child.MainModule?.FileName,Environment.ProcessPath,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("修复辅助进程身份不匹配。");

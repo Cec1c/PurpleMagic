@@ -269,6 +269,19 @@ def _doctor_files():
 
 
 class DoctorAnalysisChecks(unittest.TestCase):
+    def test_optional_doctor_report_and_injection(self):
+        files = _doctor_files()
+        report = dict(scanId='1'*32, startedUtc='2026-12-04T09:00:00Z', completedUtc='2026-12-04T09:00:01Z', running=False,
+                      cards=[dict(id='01_path',title='Path',status='warning',message='Fixture',actions=[])], repairs=[],summary='Fixture')
+        files['doctor-report.json'] = json.dumps(report).encode()
+        self.assertTrue(self.analyze_files(files)['verified'])
+        for key, value in [('mac_key', 'must-not-export'), ('unexpected', 'field')]:
+            bad = dict(report, **{key:value}); files['doctor-report.json'] = json.dumps(bad).encode()
+            with self.subTest(key=key), self.assertRaises(ValueError): self.analyze_files(files)
+        report['repairs'] = [dict(action='close_processes',succeeded=False,message='Preview',utc='2026-12-04T09:00:01Z',confirmationId='live-token')]
+        files['doctor-report.json'] = json.dumps(report).encode()
+        with self.assertRaises(ValueError): self.analyze_files(files)
+
     def analyze_files(self, files):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / 'doctor.zip'
