@@ -32,7 +32,7 @@ fs::path state_root() {
     std::ifstream input(flavor_file);
     const std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
     std::smatch match;
-    if (!std::regex_match(text, match, std::regex(R"json(\s*\{\s*"format"\s*:\s*1\s*,\s*"flavor"\s*:\s*"(standard|anticheat)"\s*\}\s*)json")))
+    if (!std::regex_match(text, match, std::regex(R"json(\s*\{\s*"format"\s*:\s*1\s*,\s*"flavor"\s*:\s*"(standard|anticheat)"(?:\s*,\s*"(?:version|sourceRevision)"\s*:\s*"[^"\\]*")*\s*\}\s*)json")))
       throw std::runtime_error("flavor marker");
     if (match[1] == "anticheat") flavor = L"anticheat";
   } else if (fs::exists(install / L"launcher.id") || fs::exists(install / L".portable.json")) {

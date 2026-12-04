@@ -158,6 +158,11 @@ def run(executable, metadata_file, evidence_root, legacy_fixture_root):
     for exe in [entry, install / "DNF90Launcher.exe", install / "app/DNF90.exe", install / "app/DNF90.Core.exe"]:
         long_path_manifest(exe)
     core_session(install, client, evidence_root, "default-core")
+    flavor_file = install / "app/build-flavor.json"
+    flavor_marker = flavor_file.read_bytes()
+    flavor_file.write_text(json.dumps({"format": 1, "flavor": flavor, "version": "1.1.0", "sourceRevision": "fixture"}), encoding="utf-8")
+    assert execute([install / "app/DNF90.exe", "--verify-launch-guard"]).returncode == 0
+    flavor_file.write_bytes(flavor_marker)
     assert "POISON_OLD_C_DRIVE" not in (data / "state" / flavor / "preferences.json").read_text(encoding="utf-8")
 
     # A real C-volume legacy transition; existing Windows user preferences are
