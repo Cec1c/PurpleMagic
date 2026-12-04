@@ -18,7 +18,7 @@ constexpr UINT kTrayOpen = 1;
 constexpr UINT kTrayExit = 2;
 
 HRESULT SaveDiagnosticFile(HWND owner, const flutter::EncodableValue* arguments,
-                           bool bundle_zip, std::string* selected) {
+                           bool /*bundle_zip*/, std::string* selected) {
   Microsoft::WRL::ComPtr<IFileSaveDialog> dialog;
   HRESULT hr = CoCreateInstance(CLSID_FileSaveDialog, nullptr,
       CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog));
@@ -27,12 +27,11 @@ HRESULT SaveDiagnosticFile(HWND owner, const flutter::EncodableValue* arguments,
   if (FAILED(hr = dialog->GetOptions(&options))) return hr;
   if (FAILED(hr = dialog->SetOptions(options | FOS_FORCEFILESYSTEM |
       FOS_PATHMUSTEXIST | FOS_OVERWRITEPROMPT | FOS_NOCHANGEDIR | FOS_STRICTFILETYPES))) return hr;
-  const COMDLG_FILTERSPEC log_types[] = {{L"诊断日志 (*.log)", L"*.log"}};
   const COMDLG_FILTERSPEC bundle_types[] = {{L"诊断包 (*.zip)", L"*.zip"}};
-  dialog->SetFileTypes(1, bundle_zip ? bundle_types : log_types);
-  dialog->SetDefaultExtension(bundle_zip ? L"zip" : L"log");
-  dialog->SetTitle(bundle_zip ? L"PurpleMagic — 诊断包另存为" : L"PurpleMagic — 日志另存为");
-  dialog->SetFileName(bundle_zip ? L"PurpleMagic-Incident.zip" : L"PurpleMagic.log");
+  dialog->SetFileTypes(1, bundle_types);
+  dialog->SetDefaultExtension(L"zip");
+  dialog->SetTitle(L"PurpleMagic — 诊断包另存为");
+  dialog->SetFileName(L"PurpleMagic-Doctor.zip");
   const auto* fields = arguments ? std::get_if<flutter::EncodableMap>(arguments) : nullptr;
   if (fields) {
     const auto field = fields->find(flutter::EncodableValue("fileName"));

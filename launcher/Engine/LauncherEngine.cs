@@ -52,7 +52,7 @@ public sealed class LauncherEngine : IDisposable
 #endif
         var file = Path.Combine(stateRoot, "preferences.json");
         if (File.Exists(file)) preferences = JsonSerializer.Deserialize(File.ReadAllBytes(file), WireJson.Default.Preferences) ?? new();
-        if (preferences.Diagnostics is { Enabled: true, HasConsent: false } legacy) {
+        if (preferences.Diagnostics is { Enabled: true, HasConsent: false, ConsentVersion: > 0 } legacy) {
             preferences = preferences with { Diagnostics = legacy with { Enabled = false } };
             SafeFiles.Atomic(file, JsonSerializer.SerializeToUtf8Bytes(preferences, WireJson.Default.Preferences));
         }
@@ -83,7 +83,7 @@ public sealed class LauncherEngine : IDisposable
                     : clientDirectoryValid
                         ? "客户端目录已就绪。"
                         : ClientDirectoryDiscovery.DescribeInvalid(ClientDirectoryDiscovery.Resolve(preferences.ClientDirectory)));
-        Emit("ready", startupMessage);
+        Emit("ready", startupMessage + (clientDirectoryValid ? " " + ClientDirectoryDiscovery.Warnings(preferences.ClientDirectory) : ""));
     }
     private void Emit(string phase, string message, long current = 0, long total = 0)
     {
@@ -185,7 +185,7 @@ public sealed class LauncherEngine : IDisposable
         try
         {
             if (value.Diagnostics?.ProblemType is not (null or "auto" or "quests" or "interaction" or "connection" or "performance")) throw new InvalidDataException("诊断问题类型无效。");
-            if (value.Diagnostics is { Enabled: true, HasConsent: false }) throw new InvalidOperationException("请先阅读并同意异常栈与游戏操作采集说明。");
+            if (value.Diagnostics is { AttachCrashDebugger: true, HasConsent: false }) throw new InvalidOperationException("请先阅读并同意闪退抓栈说明。");
             if (value.Account.Length > 64 || value.ClientDirectory.Length > 1000) throw new InvalidDataException("设置内容过长。");
             var effectiveDirectory = value.ClientDirectory;
             ClientDirectoryResolution? resolution = null;
@@ -205,7 +205,7 @@ public sealed class LauncherEngine : IDisposable
                 : (directoryChanged && resolution is not null && !resolution.IsValid
                     ? ClientDirectoryDiscovery.DescribeInvalid(resolution)
                     : "设置已保存。");
-            Emit("ready", savedMessage);
+            Emit("ready", savedMessage + (clientDirectoryValid ? " " + ClientDirectoryDiscovery.Warnings(effectiveDirectory) : ""));
         }
         finally { operation.Release(); }
     }
@@ -272,6 +272,7 @@ public sealed class LauncherEngine : IDisposable
         var resolved = ClientDirectoryDiscovery.Resolve(preferences.ClientDirectory);
         if (resolved.IsValid)
         {
+            ClientDirectoryDiscovery.RequireWritable(resolved.Path);
             clientDirectoryValid = true;
             if (!resolved.Path.Equals(preferences.ClientDirectory, StringComparison.OrdinalIgnoreCase))
             {
@@ -404,7 +405,7 @@ public sealed class LauncherEngine : IDisposable
             }
             var channels = await ChannelProbe.Check(Profile, m => Emit("checking", m));
             diagnostics.Event("channel_verified", stageClock.Elapsed.TotalMilliseconds, channels.ServerId); stageClock.Restart();
-            Emit("logging-in", "正在验证账号…"); using var api = new PlayerApi(Profile, status => diagnostics.Event("account_http_response", number: status), trace => diagnostics.RecordHttpTrace(trace));
+            Emit("logging-in", "正在验证账号…"); using var api = new PlayerApi(Profile, status => diagnostics.Event("account_http_response", number: status));
             var correlation = preferences.Diagnostics is { Enabled: true, HasConsent: true } ? Guid.NewGuid().ToString("N") : null;
             var reply = await api.Submit("login", input.Account.Trim(), input.Password, Device(), diagnosticCorrelationId: correlation);
             if (correlation is not null) diagnostics.LoginContext(Profile, correlation, reply.Diagnostics);
@@ -433,6 +434,7 @@ public sealed class LauncherEngine : IDisposable
             }
             catch (Exception error) when (error is Win32Exception or FileNotFoundException or DirectoryNotFoundException || (error is InvalidOperationException && !HasChinese(error.Message)))
             {
+                if (error is Win32Exception native) throw new InvalidOperationException(LaunchErrors.Win32(native.NativeErrorCode), native);
                 throw new InvalidOperationException("游戏启动失败，可能是客户端路径选择错误或缺少核心文件，请点击「更改」选择包含完整游戏资源（如 ImagePacks2）的正确客户端目录。", error);
             }
             games.Add((input.Account.Trim(), game));
@@ -448,8 +450,8 @@ public sealed class LauncherEngine : IDisposable
             catch (InvalidOperationException) { }
             if (HasProcessExited(game))
             {
-                var detail = TryGetProcessExitCode(game, out var exitCode, exitQueryHandle) ? $"（错误码 0x{exitCode:X8}）" : "";
-                throw new InvalidOperationException($"游戏启动失败并提前退出{detail}，可能是客户端路径选择错误或缺少核心文件，请点击「更改」选择包含完整游戏资源（如 ImagePacks2）的正确客户端目录。");
+                throw new InvalidOperationException(TryGetProcessExitCode(game, out var exitCode, exitQueryHandle)
+                    ? LaunchErrors.EarlyExit(exitCode) : "游戏启动后提前退出，未能读取退出码。请导出本次诊断包交给管理员排查。");
             }
 #if ANTICHEAT
             guard = null; // Ownership remains with the launcher until game/launcher exit.
@@ -481,11 +483,6 @@ public sealed class LauncherEngine : IDisposable
     }
     public Task<DiagnosticExport> ExportDiagnostics(string sessionId, string target) => diagnostics.Export(sessionId, target);
     public Task ElevateDiagnostics(string sessionId) => diagnostics.Elevate(sessionId);
-    public Task<string> SetDiagnosticIncident(ContractIncidentInput input) => diagnostics.SetIncident(input);
-    public Task AssociateDiagnosticCharacter(ContractCharacterInput input) => diagnostics.AssociateCharacter(input);
-    public Task<string> MarkDiagnosticEntry(ContractEntryInput input) => diagnostics.MarkEntry(input);
-    public Task<ContractObservationItem> ReportDiagnosticObservation(ContractObservationInput input) => diagnostics.ReportObservation(input);
-    public Task<DiagnosticExport> ExportDiagnosticBundle(ContractBundleExportInput input) => diagnostics.ExportBundle(input);
     public void RecordDiagnosticError(Exception error) => diagnostics.Failure("operation_error", error);
     public void StopProtectedGames()
     {
@@ -496,11 +493,13 @@ public sealed class LauncherEngine : IDisposable
     public static string FormatUserError(Exception error) => error switch
     {
         AccountApiException => error.Message,
+        Win32Exception native => LaunchErrors.Win32(native.NativeErrorCode),
+        UnauthorizedAccessException => LaunchErrors.Win32(5),
         HttpRequestException => "无法连接服务器或证书验证失败。请检查网络和后台配置。",
         FileNotFoundException or DirectoryNotFoundException => "找不到客户端核心文件或目录，可能是客户端路径选择错误，请点击「更改」选择包含完整游戏资源（如 ImagePacks2）的正确客户端目录。",
         IOException when error is not InvalidDataException => "文件无法读写，请检查目录权限、剩余空间及游戏是否已退出。",
         InvalidDataException or InvalidOperationException when HasChinese(error.Message) => error.Message,
-        InvalidDataException or InvalidOperationException or Win32Exception => "游戏启动失败，可能是客户端路径选择错误或缺少核心文件，请点击「更改」选择包含完整游戏资源（如 ImagePacks2）的正确客户端目录。",
+        InvalidDataException or InvalidOperationException => "游戏启动失败，可能是客户端路径选择错误或缺少核心文件，请点击「更改」选择包含完整游戏资源（如 ImagePacks2）的正确客户端目录。",
         OperationCanceledException => "操作已取消或超时。",
         _ => "操作未完成，请重试并联系管理员。"
     };

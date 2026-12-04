@@ -301,14 +301,6 @@ class _PreviewHomeState extends State<PreviewHome> {
                 onPressed: _diagnostics,
                 icon: const Icon(Icons.monitor_heart_outlined, size: 16),
                 label: const Text('诊断已开启', style: TextStyle(fontSize: 11)),
-              )
-            else if ((model.diagnostics['sessionLedgers'] as List? ?? const [])
-                .any((s) => s is Map && s['running'] == true))
-              TextButton.icon(
-                key: const Key('diagnostics-session-shortcut'),
-                onPressed: () => _diagnostics(initialTab: 1),
-                icon: const Icon(Icons.visibility_outlined, size: 16),
-                label: const Text('进图诊断', style: TextStyle(fontSize: 11)),
               ),
             _icon(Icons.settings_outlined, '设置', _settings, key: 'settings'),
             const SizedBox(width: 10),
@@ -1339,7 +1331,7 @@ class _PreviewHomeState extends State<PreviewHome> {
     }
   }
 
-  Future<void> _diagnostics({int initialTab = 0}) => showDialog<void>(
+  Future<void> _diagnostics() => showDialog<void>(
     context: context,
     builder: (context) => Dialog(
       backgroundColor: Colors.transparent,
@@ -1348,7 +1340,7 @@ class _PreviewHomeState extends State<PreviewHome> {
         color: const Color(0xe5221f30),
         child: SizedBox(
           width: 640,
-          child: DiagnosticsPanel(model: model, initialTab: initialTab),
+          child: DiagnosticsPanel(model: model),
         ),
       ),
     ),
@@ -1445,8 +1437,8 @@ class _PreviewHomeState extends State<PreviewHome> {
                       ),
                       subtitle: Text(
                         model.diagnosticsEnabled
-                            ? '已开启 · 标记问题与导出片段'
-                            : '自动关联游戏，收集问题前后记录',
+                            ? '已开启 · 查看日志与导出诊断包'
+                            : '记录启动、退出和性能状态',
                         style: const TextStyle(fontSize: 11, color: muted),
                       ),
                       trailing: const Icon(Icons.chevron_right_rounded),

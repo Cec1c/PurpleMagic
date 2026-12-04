@@ -47,6 +47,7 @@
         "at5t",
         "fixture",
         "observer",
+        "socket",
         "server"
       ]
     },
@@ -674,6 +675,336 @@
                   "pattern": "^[a-zA-Z0-9_]*$"
                 }
               }
+            },
+            "town_return_req_msg_id": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "status",
+                "reason"
+              ],
+              "properties": {
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                },
+                "status": {
+                  "enum": [
+                    "current",
+                    "last_known",
+                    "unavailable"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[a-zA-Z0-9_]*$"
+                }
+              }
+            },
+            "party_udp_advertised_port": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "status",
+                "reason"
+              ],
+              "properties": {
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                },
+                "status": {
+                  "enum": [
+                    "current",
+                    "last_known",
+                    "unavailable"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[a-zA-Z0-9_]*$"
+                }
+              }
+            },
+            "party_udp_forwarded_pkts": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "status",
+                "reason"
+              ],
+              "properties": {
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                },
+                "status": {
+                  "enum": [
+                    "current",
+                    "last_known",
+                    "unavailable"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[a-zA-Z0-9_]*$"
+                }
+              }
+            },
+            "party_udp_received_pkts": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "status",
+                "reason"
+              ],
+              "properties": {
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                },
+                "status": {
+                  "enum": [
+                    "current",
+                    "last_known",
+                    "unavailable"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[a-zA-Z0-9_]*$"
+                }
+              }
+            },
+            "party_udp_rejected_source": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "status",
+                "reason"
+              ],
+              "properties": {
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                },
+                "status": {
+                  "enum": [
+                    "current",
+                    "last_known",
+                    "unavailable"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[a-zA-Z0-9_]*$"
+                }
+              }
+            },
+            "party_udp_unlearned_peer": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "status",
+                "reason"
+              ],
+              "properties": {
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                },
+                "status": {
+                  "enum": [
+                    "current",
+                    "last_known",
+                    "unavailable"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[a-zA-Z0-9_]*$"
+                }
+              }
+            },
+            "town_return_pending": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "status",
+                "reason"
+              ],
+              "properties": {
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                },
+                "status": {
+                  "enum": [
+                    "current",
+                    "last_known",
+                    "unavailable"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[a-zA-Z0-9_]*$"
+                }
+              }
+            },
+            "town_scene_tail_deferred": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "status",
+                "reason"
+              ],
+              "properties": {
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                },
+                "status": {
+                  "enum": [
+                    "current",
+                    "last_known",
+                    "unavailable"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[a-zA-Z0-9_]*$"
+                }
+              }
+            },
+            "party_udp_relay_ready": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "status",
+                "reason"
+              ],
+              "properties": {
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                },
+                "status": {
+                  "enum": [
+                    "current",
+                    "last_known",
+                    "unavailable"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[a-zA-Z0-9_]*$"
+                }
+              }
+            },
+            "party_udp_learned": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "status",
+                "reason"
+              ],
+              "properties": {
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                },
+                "status": {
+                  "enum": [
+                    "current",
+                    "last_known",
+                    "unavailable"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[a-zA-Z0-9_]*$"
+                }
+              }
+            },
+            "party_udp_mode": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "status",
+                "reason"
+              ],
+              "properties": {
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                },
+                "status": {
+                  "enum": [
+                    "current",
+                    "last_known",
+                    "unavailable"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[a-zA-Z0-9_]*$"
+                }
+              }
             }
           }
         },
@@ -710,8 +1041,147 @@
               "type": "string"
             }
           }
+        },
+        "unknown_field_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "event_kind": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-z0-9_]{1,48}$"
         }
       }
+    },
+    "collapsed_count": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "first_utc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "last_utc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "last_sequence": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "socket": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stream_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "address_family": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "local_address": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "remote_address": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tcp_state": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "binding_state": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "previous_stream_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "close_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "close_reason_source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "is_open": {
+          "type": "boolean"
+        },
+        "reconnect_to_remote": {
+          "type": "boolean"
+        },
+        "local_port": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "remote_port": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "duration_ms": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        }
+      },
+      "required": [
+        "protocol",
+        "stream_id",
+        "address_family",
+        "local_address",
+        "remote_address",
+        "tcp_state",
+        "binding_state",
+        "previous_stream_id",
+        "close_reason",
+        "close_reason_source",
+        "is_open",
+        "reconnect_to_remote",
+        "local_port",
+        "remote_port",
+        "duration_ms"
+      ]
     }
   },
   "$defs": {

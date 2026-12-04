@@ -106,4 +106,62 @@ Test("concurrent-prepare-one-installation", directory =>
     var results = Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => Prepare(directory)))).GetAwaiter().GetResult();
     Assert(results.Count(x => !x.Reused) == 1 && results.Select(x => x.Directory).Distinct().Count() == 1, "Concurrent install conflict");
 });
+Test("corrupt-metadata-preserves-user-and-updated-app", directory =>
+{
+    var result = Prepare(directory);
+    var marker = Path.Combine(result.Directory, ".portable.json");
+    var app = Path.Combine(result.Directory, "app/DNF90.exe");
+    var prefs = Path.Combine(result.Directory, "preferences.json");
+    File.WriteAllText(app, "updated application"); File.WriteAllText(prefs, "user configuration");
+    foreach (var corrupt in new[] { "{bad json", "null", "" }) {
+        File.WriteAllText(marker, corrupt);
+        try { Prepare(directory); throw new Exception("corrupt metadata accepted"); }
+        catch (PortableMetadataException e) { Assert(PortableErrors.Describe(e).Contains(".portable.json"), "missing safe metadata error"); }
+        Assert(File.ReadAllText(marker) == corrupt && File.ReadAllText(app) == "updated application" && File.ReadAllText(prefs) == "user configuration", "metadata failure destroyed user state");
+    }
+});
+Test("sharing-retry-is-bounded-and-exponential", directory =>
+{
+    var delays = new List<int>(); var attempts = 0;
+    try {
+        PortableCache.MoveWithRetry(directory, directory + "-destination", (_, _) => {
+            attempts++; throw new IOException("fixture lock", unchecked((int)0x80070020));
+        }, delays.Add);
+        throw new Exception("permanent lock accepted");
+    } catch (IOException e) { Assert((e.HResult & 0xffff) == 32, "lost native error"); }
+    Assert(attempts == 6 && delays.SequenceEqual(new[] { 100, 200, 400, 800, 1600 }), "expected initial attempt plus exactly five exponential retries");
+    attempts = 0;
+    try {
+        PortableCache.MoveWithRetry(directory, directory + "-destination", (_, _) => {
+            attempts++; throw new IOException("fixture disk full", unchecked((int)0x80070070));
+        }, _ => throw new Exception("non-transient error retried"));
+    } catch (IOException) { }
+    Assert(attempts == 1, "disk-full failure must not enter sharing retry loop");
+});
+if (OperatingSystem.IsWindows()) Test("native-directory-lock-retry", directory =>
+{
+    var source = Path.Combine(directory, "stage"); var target = Path.Combine(directory, "installed");
+    Directory.CreateDirectory(source); File.WriteAllText(Path.Combine(source, "verified"), "payload");
+    using var locked = NativeDirectoryLock.Open(source, 0x80000000, 3, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+    Assert(!locked.IsInvalid, "fixture could not acquire real Windows directory lock");
+    var retries = 0;
+    PortableCache.MoveWithRetry(source, target, delay: _ => { retries++; locked.Dispose(); });
+    Assert(retries == 1 && !Directory.Exists(source) && File.ReadAllText(Path.Combine(target, "verified")) == "payload", "real sharing lock did not retry safely");
+});
+Test("portable-errors-keep-code-without-secrets", directory =>
+{
+    foreach (var (code, expected) in new[] { (112, "空间不足"), (225, "安全软件"), (32, "占用"), (33, "占用"), (5, "权限") }) {
+        var error = new System.ComponentModel.Win32Exception(code, "password=SECRET C:/Users/PRIVATE raw command");
+        Assert(PortableErrors.Describe(error).Contains(expected) && PortableErrors.Describe(error).Contains(code.ToString()), "portable classification lost code or advice");
+        PortableErrors.WriteLog(error, directory);
+        var log = File.ReadAllText(Path.Combine(directory, "DNF90Launcher/portable-last-error.log"));
+        Assert(!log.Contains("SECRET") && !log.Contains("PRIVATE") && !log.Contains("raw command"), "raw error leaked to local log");
+    }
+});
 Console.WriteLine($"{passed} portable checks passed; temporary fixtures only; no UI/game/network.");
+
+internal static class NativeDirectoryLock
+{
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    internal static extern Microsoft.Win32.SafeHandles.SafeFileHandle Open(string name, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
+}

@@ -1,100 +1,39 @@
-> 登录器 1.0.11 已整合 **Contract v1 进图会话与可见性诊断包（`.zip`）** 与 **外层 5 / 记录 4 / 同意版本 3 增强诊断日志（`.log`）**。详见 [安徒恩首进诊断契约](diagnostics/ANTON_DIAGNOSTICS_CONTRACT_V1.md) 与 [角色上下文契约](diagnostics/CHARACTER_CONTEXT_V5.md)。下述原生证据能力沿用。
+# 登录器双轨诊断日志
 
-# 登录器增强诊断
+当前源码使用 Doctor ZIP（外层 schema 6、记录 v4）。设置 → 诊断日志显示最近五次启动，每次启动单独导出 `PurpleMagic-Doctor-<时间>.zip`。运行中也可导出；取消原生另存为不写文件。
 
-适用登录器 **角色上下文源码候选**（外层 5 / 记录 4），旧外层 2/3/4 仍可读取。供玩家、客服及论坛维护者转发的现行说明见 [登录器日志规范](LAUNCHER_LOG_STANDARD.md)；本文保留采集实现与字段细节。
+基础日志默认开启，闪退深度抓栈默认关闭。用户已保存的关闭选择保持关闭。旧版 consentVersion 1/2 的开启偏好仍需重新同意；版本 0 的基础日志不需要角色上下文同意，重启后保持。角色名、频道、副本等服务器上下文需要同意版本 3。单实例深度抓栈按钮另行请求 Windows UAC，只作用于选定 PID 和创建时间对应的游戏。
 
-设置 → **增强诊断日志** → 打开开关 → 阅读说明并同意。随后正常启动游戏即可。
+## 内容与预算
 
-- 每次游戏启动独立记录，双开分别显示；只保留最近 **5 次**。
-- 每份日志旁边点击 **导出**，Windows 弹出 **另存为**，选择位置和文件名后保存为 **`.log`**。
-- 运行中的日志也能导出。取消另存为不会写文件，关闭诊断后仍能导出已有记录。
-- 同一格式下，同一个游戏进程重新开启诊断或重开登录器会续写原日志；旧格式升级为 4 时封存旧日志并建立新日志段，两者计入最近五份。游戏重新启动则创建新日志。
-- 默认关闭。主界面开启状态可见，偏好随其他设置一起持久化。
+- `summary.txt`：北京时间 `+08:00`、会话、关键退出、完整性及损失计数；角色名供私下支持排查。
+- `manifest.json` / `integrity.json`：会话与启动身份、PID/创建时间、生成序号范围、时间覆盖、完整度、排队丢弃、中段淘汰、关键事件丢失、折叠、截断及磁盘失败计数。
+- `events.jsonl`：512 KiB，硬隔离为 64 KiB 启动锚定、320 KiB 中段滚窗、128 KiB 退出/崩溃/业务断线。中段预算内预留缺口行，发生丢失时生成 `trace_gap`。同类错误/相同 socket 元组在五秒内折叠，记录次数、首末时间和末序号。
+- `telemetry.jsonl`：128 KiB 环形，仅 `cpu_pct/ws_mb/private_mb/vm_mb/sys_commit_pct/hung`。常态十秒，hung=1 或 vm_mb>3200 后两秒采样，健康样本恢复后最多持续十五秒。
+- 可选 `crash-evidence.json`：原生异常证据，语义见 [原生证据](diagnostics/NATIVE_EVIDENCE_V4.md)。
 
-日志是 UTF-8 文本，每行一个 JSON 对象，包含版本头、事件/采样和末尾汇总。可以直接用文本编辑器打开，也可交给分析工具。取消问题类型、窗口选择、标记、倒计时、片段勾选等玩家操作；专项采样自动识别适配场景。
+三区互不挤占。终态区自身满额会淘汰最旧终态，明确增加 `critical_events_lost`；最新退出证据与缺口同时报告。`complete` 只表示采集期间结束且未观察到损失；磁盘失败为 `degraded_disk_error`，溢出为 `degraded_overflow`，运行中为 `incomplete_active`。排队计数含采集器范围损失，不能解释为精确每会话丢失量。
 
-## 2026-10-31：异常现场与游戏操作
+## 采集与隐私
 
-当前版本保持一个开关、每次启动独立日志、最近五次及原生另存为 `.log`。开启时先显示采集说明，点击“同意并开启”后保存 `consentVersion=3`。旧版已开启诊断的偏好迁移为关闭，重新同意后才扩大采集范围；Host 同样校验同意版本。
+常驻监测只用 `PROCESS_QUERY_LIMITED_INFORMATION`，读取 OS 性能与 socket 差分，不读游戏内存。静态 PE 架构/LAA 每会话记录一次。已移除 AT-5T、键鼠输入、手工进图/可见性台账及相关 IPC。可选原生抓栈通过独立观察器读取异常所需寄存器/内存，保留默认关闭和同用户管道身份检查。
 
-- **登录器异常**：保存错误类别、HResult、Win32/Socket/HTTP 数值及最多六层内部错误、每层至多 32 个方法栈帧。消息、Data、文件名、URL、参数值不进入导出。NativeAOT 移除的方法元数据标为 `unknown`。更新在登录前失败也会形成可导出的日志。
-- **游戏异常**：独立的同名核心辅助进程通过 Windows 调试接口关联 PID、创建时间和客户端路径均匹配的目标。异常交给游戏原有处理器；只处理调试器初始关联断点。保存常见 SEH 首次通知以及未处理异常的异常码、线程和至多 64 个“模块文件名 + 模块内偏移”栈帧，不生成内存转储、不下载符号。首轮异常可能由游戏自行处理，`first_chance=1` 不等于闪退；`first_chance=0` 表示未处理通知。每个采集器最多 16 次首轮和 2 次未处理通知，后者有独立额度。
-- **玩家操作**：Windows Raw Input 只读取目标游戏为前台时的输入。每秒汇总方向键按下、其余键的匿名按下次数、鼠标按钮、移动活动和滚轮次数，另记焦点变化。按住键的重复事件合并；不记录字母/数字键值、按键文字、鼠标坐标或聊天内容。它记录操作活动，不包含任务完成、技能命中、物品获得等服务端业务结果。
-- **权限**：先使用当前权限。系统拒绝关联时，面板出现“提升诊断权限”，点击后仅辅助进程以 `runas` 请求 Windows UAC；登录器和更新程序继续原权限。取消 UAC 后恢复普通采集，不重复自动弹窗。
-- **停止**：关闭开关、改变客户端目录、退出登录器会通知采集器刷新并脱离；父进程异常退出由管道断开和父 PID 检查触发脱离。`DebugSetProcessKillOnExit(false)` 保证采集器退出不终止游戏。没有持久调试器或 WER 注册表配置。
+上下文 HTTP 请求携带 `X-PM-Diagnostics-Capabilities: context-v2`，容忍 15/18/25 字段与最多 64 个有界扩展字段。敏感键整帧拒收为 `rejected_sensitive_key`。进入内存、落盘、导出前只允许显式声明且通过类型校验的上下文字段；未知值丢弃，只计 `unknown_field_count`。用户主目录折叠为 `%USERPROFILE%`，凭据形态字符串脱敏。异常仅保留类型、码与栈信息，不保存原消息、参数或请求正文。
 
-调试关联会使目标的 `IsDebuggerPresent` 为真；异常采栈时短暂停住目标。32/64 位隔离子进程已验证，正式游戏的兼容性、实际 UAC 和实机输入仍单独验收。未知 EXE 可以使用这些 Windows 通用能力；AT-5T 专项仍只对下表已验证布局启用，本轮未增加 EXE 哈希白名单、逐帧记录或服务端事件关联。
+## 存储与失败处理
 
-辅助进程只通过当前用户命名管道通信，双方核对管道对端 PID、父进程创建时间及相同核心程序路径；目标指令不走命令行。每个实例分别持有采集器和有界队列。`observed_unix_ms` 是辅助进程实际采集时间，区别于主日志收到该记录的时间。
+每会话一个 GUID 命名 ZIP，按启动时间保留五份；旧 `.log` 与历史台账文件不删除、不迁移。采集、后台写盘、UI 通知分开，命令/快照/终态重试邮箱都有上限。慢盘不阻塞采集，磁盘失败按 1/5/30 秒重试；关闭最多等待工作线程与写盘线程各一秒。退出前仍写不下时，既有包保持最后一次快照，其状态仍可能为运行中；不能把未持久化的最终事件视为已保存。
 
-新日志 envelope 为 `schema_version=5`，每条记录为 `record_version=4`，定义见 [record-v4.schema.json](diagnostics/record-v4.schema.json)。旧格式封存并保留原记录；分析器同时读 2/3/4/5。原生参数、原始寄存器、页信息、代码窗口、模块身份与阶段耗时详见 [原生证据契约](diagnostics/NATIVE_EVIDENCE_V4.md)。10 MiB 上限中普通采样预留 512 KiB 给异常和最近操作，另为最终未处理异常与汇总保留空间；截断状态保持明确。数据只保存在本机，由玩家手动导出分享。
+导出重新校验会话、序号、分区预算、JSON 敏感键，重新构建 ZIP，以原子替换写入用户路径。磁盘持续不可写时无法保证最终落盘，分析以完整性状态和实际保留记录为准。
 
-## 自动采集
-
-基础记录覆盖更新结果、客户端与频道检查、账号 API 状态码、进程创建/退出、每秒性能摘要。启动失败也记录对应启动尝试。AT-5T 场景命中后自动开始最长 30 秒的专项采样，默认目标间隔 5 ms，记录实际间隔及读取耗时；离开场景结束专项。
-
-进程关联核对 PID、创建时间、EXE 路径和 Windows 用户会话。最多自动关联本客户端目录的两个游戏实例；私有进程登记文件用于恢复关联，路径和窗口标题不进入导出。
-
-采样、哈希、后台落盘、UI 通知分离。每秒提交一批完整记录，游戏退出、关闭开关、关闭登录器和导出时刷新。未知 EXE 记录基础项目及 Windows 通用异常/操作；完整 SHA256 匹配后才启用 AT-5T 内存布局。
-
-## 字段与版本
-
-布局模块：`at5t-readonly-1`。完整 EXE 大小均为 `111812608` 字节。
-
-| 版本 | EXE SHA256 |
-| --- | --- |
-| V135 | `8de790c1974fe74d3b74ec6095b7281ea337759a4adcdfebdd874bf67a94126f` |
-| V141 | `26abf551753c2745c2e5b349fb24336422a189187ff847c995e0df9a68871079` |
-
-其他摘要继续记录基础日志，专项显示“不支持当前版本”。地址按实际模块基址重定位。
-
-| 字段组 | 读取依据及含义 |
-| --- | --- |
-| `identity.*` / `actor.address` | 本地 primary、override、VirtualCharacter；override 读取失败时不回退 primary |
-| `actor.*` | 场景、虚表及三个入口、ride、ride_lock、保护动作；保护字段及密钥链二次读回，密钥不输出 |
-| `descriptor.*` | 角色 `+3DE0` 的描述符、使能 `+30`、状态 `+2C`、mode `+28`，角色 input 注册关系 |
-| `rule.*` | 描述符 `+4/+8` 的 28 字节规则行；嵌套逻辑键向量、`condition_10` 原始条件值、有符号 `minimum_duration`、`time_window`；按游戏规则顺序输出 |
-| `input.*` | 角色独立 input `+643C`、回退源、四个过滤等级 `+4C..58`、过滤旁路 `+84`；过滤等级不是队列长度 |
-| `logical4.*` | 游戏输入记录中的 logical 4 行；原行序号、time `+4`、held_duration `+8`、down `+C`、fresh `+D` |
-| `vehicle.*` | 当前场景至多 8 个 61235 对象；owner/rider、交互状态、锁、模式、动作与位置 |
-| `*.x/y/z` | physics `+B8` → 位置向量 → 已验证 `0288E950` getter 的浮点位置；委托 physics 或未知 getter 明确为 unsupported |
-| `*.distance_xy/scaled` | 根据同次稳定采样的实时位置计算欧氏距离及 Y 比例校正距离；比例来自 `057C2918`。这是计算值；游戏内部整数舍入后的 distance 调用结果单列 unsupported |
-
-对象槽位/标记、身份指针、向量头、嵌套规则内容、physics 坐标和保护字段均有稳定性检查。变化中的合成快照标为 `unstable`，成功数值改为 null。对象及规则变化通过完整/差量快照的序号与时间定位。场景列表每 250 ms 或身份变化时刷新；高频样本不反复输出不变对象身份。
-
-字段边界：场景 4096 槽、最多 8 辆载具、规则 32 行、每规则 32 逻辑键、注册 4096 行、硬件输入 1024 行、最多 32 条 logical4 行。超过边界记录失败或限制原因。
-
-来源：ServerS5A3 已审阅只读采样器 `87861a0`（上游合并 `8ead65a`）；V135 原生规则/physics 契约与 V141 代码窗口对照。新增位置 getter、虚表和舍入函数窗口另外完成 V135/V141 逐字节比对。字段端口实现自包含于 `launcher/Engine/Diagnostics/`，构建不读取相邻游戏源码。
-
-## 存储与导出
-
-| 项目 | 行为 |
-| --- | --- |
-| 每游戏缓存 | 环形缓存 2 MiB，待写批次 512 KiB |
-| 写入队列 | 2 个等待批次 + 1 个写入批次；每批最多 512 KiB |
-| 单份日志 | 10 MiB；达到上限保留完整行，汇总标明截断 |
-| 本地保留 | 按游戏启动时间保留最近 5 次；不按导出时间或 7 天删除 |
-| 导出 | 选定一份启动日志，刷新后原子写入用户选择的 `.log` 路径 |
-| 覆盖 | 原生窗口确认覆盖；写入完成后替换，失败保留原目标 |
-
-日志位于用户状态目录的 `diagnostics/logs/`，每份配套一个本地索引。中断写入恢复到最后持久化索引对应的完整记录。导出副本不参与自动清理。旧候选的 `clips/*.zip` 保留为历史文件，当前界面只使用启动日志。
-
-每份 `.log` 的第一行 `type=log_header`，最后一行 `type=log_summary`，`schema_version=5`。中间使用 [record-v4.schema.json](diagnostics/record-v4.schema.json) 的事件/采样/异常行；同一次启动序号和单调时间递增。专项完整快照至少每秒一次，差量通过 `base_sequence` 关联。
-
-汇总包括 EXE/PVF 实际完整哈希、预期 PVF 哈希、签名序号、已保存行数、丢样/读取失败/截断与未接入字段。只输出白名单字段；密码、Token、完整启动参数、聊天、账号和安装路径不进入日志。配套服务端上下文通过 `context` 记录；旧服务端明确返回能力缺失，`server_events_connected` 仅在实际取得受认证响应后为 true。
+## 验证入口
 
 ```powershell
-python -m pip install -r scripts/diagnostics/requirements.txt
-python scripts/analyze_diagnostics.py docs/diagnostics/diagnostics-synthetic.log
+python scripts/verify_component.py launcher --dotnet <dotnet8.exe>
+python scripts/verify_component.py flutter --flutter <flutter.bat>
+python scripts/test_diagnostics_analysis.py
+python scripts/test_native_diagnostics.py --dotnet <dotnet8.exe> --output <隔离目录>
+python scripts/analyze_diagnostics.py <Doctor.zip>
 ```
 
-分析器也支持历史 ZIP。新的 [合成日志](diagnostics/diagnostics-synthetic.log) 不包含玩家数据。
-
-## 接口与兼容
-
-Flutter 保存 `diagnostics.enabled`；旧 `problemType` 偏好可继续读入，采样统一按自动模式。Host 的 `diagnosticExport` 参数是 `sessionId` 和原生另存为返回的完整 `path`；`diagnosticElevate` 仅接受当前待提升权限的 `sessionId`。导出独立于更新/登录操作锁。
-
-便携外层程序名为 **PurpleMagic.exe**。内部 bootstrap、Flutter/Core 文件名、产品标记、缓存目录和签名更新契约继续沿用。自动目录发现新增 `.client/`，并保留 `client/`、直接客户端根目录及手选目录优先级；候选须包含非空 `DNF.exe` 和 `Script.pvf`，版本哈希由更新与启动校验。
-
-本次日志增强纳入 1.0.7 源码候选，发布状态另记，见 [更新记录](../changlog.md)。[验证记录](diagnostics/VALIDATION.md)保留实现阶段的隔离 profile、候选版本及测试结果；正式游戏、UAC 和长时间性能等实机验收项按其中列出的范围继续跟踪。
+分析器继续读取历史 `.log` 和 Contract v1 ZIP。实际游戏长时性能、反调试兼容、UAC 与原生另存为的人工验收单独记录；测试使用隔离进程和合成数据。

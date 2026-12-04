@@ -1,3 +1,19 @@
+# 2026-12-04：Doctor ZIP 与启动错误处理候选
+
+| 本地检查 | 结果 |
+| --- | --- |
+| Core / Engine / Portable | 155 / 976 / 18 项通过，真实控制台入口；Engine 含逐记录断言，总数随时序变化 |
+| 公开仓 anticheat flavor | 独立 build 后直接运行 bin-anticheat 中的测试程序，982 项通过，含专属偏好迁移断言 |
+| Flutter | analyze、36 项测试和 Windows Release 构建通过；已检查同意框、ZIP 导出回执截图 |
+| Python 分析器 | 10 项测试通过；C# 导出的满额双轨 ZIP 另经实际分析器检查 |
+| 原生异常 | 隔离 x86/x64 C++ 夹具脚本通过，覆盖首轮/终止异常、寄存器、调用栈及脱离 |
+| NativeAOT Host | 隔离 profile 构建通过；基础采集、运行中/退出后 ZIP、x86 崩溃包、x64 父进程丢失后脱离验证通过 |
+| Portable / Bootstrap | Portable 入口编译 0 警告/错误，Bootstrap C++ x64 Release 编译通过；真实 Windows 目录锁重试与 ACL 禁写回归通过 |
+
+本次为本地源码候选；测试使用合成进程和隔离目录。真实游戏长时性能、实际 UAC、原生另存为手工交互及玩家验收待后续进行。当前格式见 [诊断实现](../LAUNCHER_DIAGNOSTICS.md)，启动错误行为见 [启动与便携包错误](STARTUP_ERRORS.md)。以下均为历史验证记录。
+
+---
+
 # 2026-10-31：1.0.7 原生异常证据候选
 
 实现基于公开 main 的 f7655a3，独立分支验证。发布与正式游戏新日志验收另记。

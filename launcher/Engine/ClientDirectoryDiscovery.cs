@@ -7,6 +7,7 @@ internal enum ClientDirectoryResolutionKind
     AutoResolvedSubdirectory,
     NotFoundOrInvalid,
     AmbiguousSubdirectories,
+    ArchiveTemporary,
 }
 
 internal sealed record ClientDirectoryResolution(
@@ -23,6 +24,41 @@ internal static class ClientDirectoryDiscovery
 {
     internal const string LaunchDirectoryVariable = "DNF90_LAUNCH_DIRECTORY";
     internal const int MaxSubdirectoryScan = 64;
+
+    internal static bool IsArchiveTemporary(string? path) => path is not null &&
+        System.Text.RegularExpressions.Regex.IsMatch(path, @"(?i)(^|[\\/])temp[\\/](?:rar\$[^\\/]*|7z[^\\/]*|temp1_[^\\/]*)(?:[\\/]|$)");
+
+    internal static string Warnings(string path)
+    {
+        var warnings = new List<string>();
+        if (path.Length > 180) warnings.Add("客户端路径超过 180 个字符，建议解压到较短路径（如 D:\\Games\\DNF）。");
+        if (path.Any(c => c > 127 || !(char.IsAsciiLetterOrDigit(c) || " \\/:._-".Contains(c))))
+            warnings.Add("客户端路径包含中文或特殊符号，部分旧版组件可能无法读取，建议使用简单英文目录。");
+        if (path.Split('\\', '/').Any(part => part.StartsWith("OneDrive", StringComparison.OrdinalIgnoreCase)))
+            warnings.Add("客户端位于 OneDrive 同步目录，云端占位和同步占用可能影响运行，建议移至本机非同步目录。");
+        return string.Join(" ", warnings);
+    }
+
+    internal static void RequireWritable(string directory)
+    {
+        if (IsArchiveTemporary(directory)) throw new InvalidOperationException(DescribeInvalid(new(ClientDirectoryResolutionKind.ArchiveTemporary, directory)));
+        SafeFiles.NoLinks(directory);
+        try {
+            foreach (var name in new[] { "DNF.exe", "Script.pvf" }) {
+                var file = Path.Combine(directory, name); SafeFiles.NoLinks(file);
+                if (File.Exists(file) && (File.GetAttributes(file) & FileAttributes.ReadOnly) != 0)
+                    throw new InvalidOperationException($"{name} 为只读文件，无法保存更新。请取消只读属性或将完整客户端移到可写目录。");
+            }
+            // Windows directory ReadOnly is also used for Explorer customizations;
+            // test actual write/delete access rather than treating that flag as an ACL.
+            using var probe = new FileStream(Path.Combine(directory, ".purplemagic-write-" + Guid.NewGuid().ToString("N")),
+                FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
+            probe.WriteByte(0); probe.Flush(true);
+        }
+        catch (Exception error) when (error is UnauthorizedAccessException or System.Security.SecurityException || error is IOException && (error.HResult & 0xffff) is 5 or 19) {
+            throw new InvalidOperationException("客户端目录只读或没有写入权限。请将完整客户端移到可写目录（如 D:\\Games\\DNF）后重新选择。", error);
+        }
+    }
 
     internal static string Find(string saved, string configured, string appDirectory, string? entryDirectory, string workingDirectory)
     {
@@ -53,6 +89,7 @@ internal static class ClientDirectoryDiscovery
 
     internal static bool IsValidStructure(string? candidate)
     {
+        if (IsArchiveTemporary(candidate)) return false;
         var directory = NormalizeAccessibleDirectory(candidate);
         if (directory == "") return false;
         // Require real client resource layout that incremental patch downloads alone
@@ -66,6 +103,7 @@ internal static class ClientDirectoryDiscovery
     {
         if (string.IsNullOrWhiteSpace(candidate))
             return new(ClientDirectoryResolutionKind.Empty, "");
+        if (IsArchiveTemporary(candidate)) return new(ClientDirectoryResolutionKind.ArchiveTemporary, candidate);
         var directory = NormalizeAccessibleDirectory(candidate);
         if (directory == "")
             return new(ClientDirectoryResolutionKind.NotFoundOrInvalid, "");
@@ -76,6 +114,8 @@ internal static class ClientDirectoryDiscovery
 
     internal static string DescribeInvalid(ClientDirectoryResolution resolution) => resolution.Kind switch
     {
+        ClientDirectoryResolutionKind.ArchiveTemporary =>
+            "当前客户端位于压缩软件的临时目录。请先完整解压到本机目录（如 D:\\Games\\DNF），再打开登录器并选择解压后的客户端目录。",
         ClientDirectoryResolutionKind.Empty =>
             "请先点击「更改」选择包含完整游戏资源（如 ImagePacks2、SoundPacks）的客户端目录。",
         ClientDirectoryResolutionKind.AmbiguousSubdirectories =>

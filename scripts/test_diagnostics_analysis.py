@@ -250,5 +250,63 @@ class AnalysisChecks(unittest.TestCase):
                     analyze(bad_zip)
 
 
+
+def _doctor_files():
+    sid = '1' * 32
+    utc = '2026-12-04T00:00:00Z'
+    row = dict(sequence=1, utc=utc, monotonic_ms=0, type='identity', module='fixture',
+               session_id=sid, read_ms=0, quality='ok', fields={}, record_version=4, reason='session_start')
+    events = (json.dumps(row) + '\n').encode()
+    integrity = dict(client_session_id=sid, launch_instance_id=sid, pid=42, process_created_utc=utc,
+                     first_event_seq=1, last_event_seq=1, coverage_started_utc=utc, coverage_ended_utc=utc,
+                     completion_status='complete', queue_dropped=0, tier1_evicted_middle=0, critical_events_lost=0,
+                     duplicate_events_collapsed=0, truncated_records=0, disk_write_failures=0,
+                     budget_bytes_used=len(events), budget_bytes_limit=512*1024)
+    manifest = dict(schema_version=6, started_utc=utc, ended_utc=utc, last_sequence=1, last_time=0,
+                    bytes=len(events), summary=dict(session_id=sid, integrity=integrity, records=1, end_reason='process_exited'))
+    return {'summary.txt': b'2026-12-04 08:00:00 +08:00', 'manifest.json': json.dumps(manifest).encode(),
+            'integrity.json': json.dumps(integrity).encode(), 'events.jsonl': events, 'telemetry.jsonl': b''}
+
+
+class DoctorAnalysisChecks(unittest.TestCase):
+    def analyze_files(self, files):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'doctor.zip'
+            with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as bundle:
+                for name, raw in files.items(): bundle.writestr(name, raw)
+            return analyze(path)
+
+    def test_valid_schema6(self):
+        self.assertTrue(self.analyze_files(_doctor_files())['verified'])
+
+    def test_recursive_sensitive_fields_and_unknown_context(self):
+        for key in ('token', 'ticket', 'sessionticket', 'command_line', 'account', 'chat'):
+            files = _doctor_files()
+            manifest = json.loads(files['manifest.json'])
+            manifest['nested'] = {'deep': {key: 'never-share'}}
+            files['manifest.json'] = json.dumps(manifest).encode()
+            with self.subTest(key=key), self.assertRaises(ValueError): self.analyze_files(files)
+        files = _doctor_files()
+        files['crash-evidence.json'] = b'[{"nested":{"password":"never-share"}}]'
+        with self.assertRaises(ValueError): self.analyze_files(files)
+
+    def test_budget_is_checked_before_parsing(self):
+        for name, limit in (('events.jsonl', 512*1024), ('telemetry.jsonl',128*1024)):
+            files = _doctor_files(); files[name] = b' ' * (limit+1)
+            with self.subTest(name=name), self.assertRaises(ValueError): self.analyze_files(files)
+
+    def test_identity_counter_and_gap_tampering(self):
+        for key, value in (('client_session_id','2'*32), ('last_event_seq',2), ('critical_events_lost',1),
+                           ('budget_bytes_used',0), ('queue_dropped',-1)):
+            files = _doctor_files(); integrity = json.loads(files['integrity.json']); integrity[key] = value
+            manifest = json.loads(files['manifest.json']); manifest['summary']['integrity'] = integrity
+            files['manifest.json'] = json.dumps(manifest).encode(); files['integrity.json'] = json.dumps(integrity).encode()
+            with self.subTest(key=key), self.assertRaises(ValueError): self.analyze_files(files)
+
+    def test_telemetry_fields_are_not_arbitrary_payloads(self):
+        files = _doctor_files(); row = json.loads(files['events.jsonl']); row.update(type='performance',fields={'unknown_metric': {'value':1,'status':'ok'}})
+        files['events.jsonl'] = b''; files['telemetry.jsonl'] = (json.dumps(row)+'\n').encode()
+        with self.assertRaises(ValueError): self.analyze_files(files)
+
 if __name__ == '__main__':
     unittest.main()

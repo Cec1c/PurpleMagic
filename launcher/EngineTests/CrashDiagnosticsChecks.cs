@@ -19,20 +19,23 @@ internal static class CrashDiagnosticsChecks
         File.WriteAllBytes(Path.Combine(path, "preferences.json"), JsonSerializer.SerializeToUtf8Bytes(prefs, WireJson.Default.Preferences));
         using var engine = new LauncherEngine(profile, path);
         check(engine.State.Preferences.Diagnostics?.Enabled == false, "old enabled preference is migrated off before collection expands");
-        var refused = false; try { await engine.SavePreferences(prefs); } catch (InvalidOperationException) { refused = true; }
-        check(refused, "host refuses enable request without consent revision");
+        var refused = false; try { await engine.SavePreferences(prefs with { Diagnostics = new(true, AttachCrashDebugger: true) }); } catch (InvalidOperationException) { refused = true; }
+        check(refused, "host refuses deep capture without consent revision");
         refused = false; try { await engine.ElevateDiagnostics("unrelated-session"); } catch (InvalidOperationException) { refused = true; }
         check(refused, "elevation endpoint rejects unrelated session without invoking UAC");
         await engine.SavePreferences(prefs with { Diagnostics = new(true, ConsentVersion: DiagnosticOptions.CurrentConsent) });
         var saved = JsonSerializer.Deserialize(File.ReadAllBytes(Path.Combine(path, "preferences.json")), WireJson.Default.Preferences)!;
         check(saved.Diagnostics is { Enabled: true, HasConsent: true }, "explicit diagnostic consent persists through core RPC contract");
+        await engine.SavePreferences(prefs with { Diagnostics = new() });
+        using var basicReopened = new LauncherEngine(profile, path);
+        check(basicReopened.State.Preferences.Diagnostics is { Enabled: true, HasConsent: false, AttachCrashDebugger: false }, "basic logging without extended consent survives core restart");
     }
     internal static async Task Run(string temp, Action<bool, string> check)
     {
         EvidenceContracts(check);
         using (var service = new DiagnosticService(Path.Combine(temp, "no-consent"))) {
-            service.Configure(new(true), "", "", 0); service.Failure("update_error", new IOException("SECRET_TOKEN"));
-            await Task.Delay(400); check(!service.Status.Enabled && service.Status.Clips.Length == 0, "legacy enabled preference cannot collect without new consent");
+            service.Configure(new(), "", "", 0);
+            await Task.Delay(400); check(service.Status.Enabled && !new DiagnosticOptions().AttachCrashDebugger, "lightweight logs default on while deep capture stays off");
         }
         var root = Path.Combine(temp, "failure-details");
         using (var service = new DiagnosticService(root)) {
@@ -41,22 +44,11 @@ internal static class CrashDiagnosticsChecks
             catch (Exception e) { service.Failure("update_error", e); }
             var until = Stopwatch.StartNew(); while (service.Status.Clips.Length == 0 && until.ElapsedMilliseconds < 5000) await Task.Delay(50);
             check(service.Status.Clips.Length == 1, "update failure before login creates exportable log");
-            var export = await service.Export(service.Status.Clips.Single().SessionId, Path.Combine(temp, "failure.log"));
-            var text = File.ReadAllText(export.Path);
+            var export = await service.Export(service.Status.Clips.Single().SessionId, Path.Combine(temp, "failure.zip"));
+            var text = DiagnosticChecks.Text(export.Path);
             check(text.Contains("managed_exception") && text.Contains("socket") && text.Contains("10061") && text.Contains("CrashDiagnosticsChecks"), "managed error chain and real method stack captured");
             check(!text.Contains("SECRET_TOKEN") && !text.Contains("C:/Private/Player"), "exception messages and paths excluded from export");
         }
-        check(Enumerable.Range(0x30, 0x5b - 0x30).All(k => GameOperationCapture.KeyCategory(k) == "keyboard") && GameOperationCapture.KeyCategory(0x25) == "left", "text keys collapse to anonymous activity, direction has explicit category");
-        var counts = new Dictionary<string, DiagnosticField>(); var down = new bool[256]; var raw = new byte[48];
-        BitConverter.GetBytes(1u).CopyTo(raw, 0); BitConverter.GetBytes((ushort)0x41).CopyTo(raw, 30);
-        GameOperationCapture.ObserveRaw(10, 20, raw, 24, counts, down);
-        check(counts.Count == 0, "another foreground process contributes no operation data");
-        GameOperationCapture.ObserveRaw(10, 10, raw, 24, counts, down); GameOperationCapture.ObserveRaw(10, 10, raw, 24, counts, down);
-        BitConverter.GetBytes((ushort)0x42).CopyTo(raw, 30); GameOperationCapture.ObserveRaw(10, 10, raw, 24, counts, down);
-        check(counts.Count == 1 && counts["keyboard"].Value == 2, "distinct text inputs collapse to counts and held-key repeats do not reconstruct text");
-        Array.Clear(raw); BitConverter.GetBytes((ushort)0x401).CopyTo(raw, 28); BitConverter.GetBytes((short)-120).CopyTo(raw, 30); BitConverter.GetBytes(12345).CopyTo(raw, 36);
-        GameOperationCapture.ObserveRaw(10, 10, raw, 24, counts, down);
-        check(counts["mouse_left"].Value == 1 && counts["wheel"].Value == 1 && counts["mouse_motion"].Value == 1 && counts.Values.All(v => v.Value != 12345), "mouse click and wheel recorded without cursor coordinates");
         check(await DiagnosticObserver.Run(["--diagnostic-observer", "wrong", "0", "0"]) != 0, "observer rejects untrusted invocation");
         check(!new DiagnosticOptions().AttachCrashDebugger && !new ObserverTarget(1, 0, "DNF.exe").AttachDebugger, "crash debugger attach is opt-in and off by default");
         foreach (var arch in new[] { "x86", "x64" }) {
@@ -96,7 +88,7 @@ internal static class CrashDiagnosticsChecks
                 "thread/process failure preserves raw exception and first address frame");
         }
         var queue = new ObserverBuffer(); var accepted = 0;
-        for (var i = 0; i < 500; i++) if (queue.TryWrite(new("player_operations", []))) accepted++;
+        for (var i = 0; i < 500; i++) if (queue.TryWrite(new("module_loaded", []))) accepted++;
         for (var i = 0; i < 16; i++) check(queue.TryWrite(new("native_exception", new() { ["first_chance"] = new(1) })), "ordinary saturation preserves first-chance reserve");
         for (var i = 0; i < 500; i++) queue.TryWrite(new("observer_failed", []));
         check(accepted == 128 && queue.TryWrite(new("native_exception", new() { ["first_chance"] = new(0) })), "terminal reserve survives ordinary and failure saturation");

@@ -2,6 +2,7 @@
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework></PropertyGroup>
   <ItemGroup>
     <Compile Include="..\Portable\PortableCache.cs" Link="PortableCache.cs" />
+    <Compile Include="..\Portable\PortableErrors.cs" Link="PortableErrors.cs" />
     <Compile Include="..\Engine\SafeFiles.cs" Link="SafeFiles.cs" />
   </ItemGroup>
 </Project>

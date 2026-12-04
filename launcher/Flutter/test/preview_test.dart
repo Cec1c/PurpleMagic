@@ -210,10 +210,23 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('basic diagnostics default on without extended consent', (tester) async {
+    final fake = FakeCore();
+    (fake.state['preferences'] as Map).remove('diagnostics');
+    final model = LauncherController(client: fake);
+    await start(tester, controller: model);
+    expect(model.diagnosticsEnabled, isTrue);
+    expect(model.diagnosticConsentVersion, 0);
+    await model.save(effects: true);
+    expect((fake.state['preferences'] as Map)['diagnostics']['enabled'], isTrue);
+    expect((fake.state['preferences'] as Map)['diagnostics']['consentVersion'], 0);
+  });
+
   testWidgets('diagnostic preference persists through other settings', (
     tester,
   ) async {
     final fake = FakeCore();
+    (fake.state['preferences'] as Map)['diagnostics'] = {'enabled': false, 'consentVersion': 0};
     final model = LauncherController(client: fake);
     await start(tester, controller: model, size: const Size(1000, 620));
     await tester.tap(find.byKey(const Key('settings')));
@@ -225,7 +238,9 @@ void main() {
     await tester.tap(find.byKey(const Key('diagnostics-toggle')));
     await tester.pumpAndSettle();
     expect(model.diagnosticsEnabled, isFalse);
-    expect(find.textContaining('异常调用栈'), findsOneWidget);
+    expect(find.textContaining('闪退深度抓栈需另行开启'), findsOneWidget);
+    expect(find.textContaining('方向键'), findsNothing);
+    expect(find.byKey(const Key('diagnostics-tab-visibility')), findsNothing);
     await screenshot(tester, 'diagnostics-consent');
     await tester.tap(find.byKey(const Key('diagnostics-decline')));
     await tester.pumpAndSettle();
@@ -277,7 +292,7 @@ void main() {
   });
 
   testWidgets(
-    'diagnostic launch rows export directly as log with cancel and failure',
+    'diagnostic launch rows export directly as ZIP with cancel and failure',
     (tester) async {
       final fake = FakeCore();
       (fake.state['preferences'] as Map)['diagnostics'] = {
@@ -328,7 +343,7 @@ void main() {
           },
         ],
       };
-      mockDirectoryPicker(r'C:\Fixture\Exports\玩家日志.log');
+      mockDirectoryPicker(r'C:\Fixture\Exports\玩家日志.zip');
       final model = LauncherController(client: fake);
       await start(tester, controller: model);
       await tester.tap(find.byKey(const Key('diagnostics-active')));
@@ -340,7 +355,7 @@ void main() {
       await tester.tap(find.byKey(const Key('export-clip-a')));
       await tester.pumpAndSettle();
       expect(fake.diagnosticArguments?['sessionId'], 'session-a');
-      expect(fake.diagnosticArguments?['path'], r'C:\Fixture\Exports\玩家日志.log');
+      expect(fake.diagnosticArguments?['path'], r'C:\Fixture\Exports\玩家日志.zip');
       expect(fake.diagnosticArguments?.containsKey('incidentIds'), isFalse);
       expect(find.textContaining('已保存：'), findsOneWidget);
       expect(model.busy, isFalse);
@@ -355,103 +370,12 @@ void main() {
         fake.calls.where((m) => m == 'diagnosticExport').length,
         beforeCancel,
       );
-      mockDirectoryPicker(r'C:\Fixture\Exports\other.log');
+      mockDirectoryPicker(r'C:\Fixture\Exports\other.zip');
       fake.diagnosticFailure = true;
       await tester.tap(find.byKey(const Key('export-clip-b')));
       await tester.pumpAndSettle();
       expect(model.phase, UpdatePhase.ready);
       expect(model.diagnosticError, '诊断写入失败');
-      expect(tester.takeException(), isNull);
-    },
-  );
-
-  testWidgets(
-    'contract v1 visibility shortcut marks missing/reentry and exports zip bundle without enhanced toggle',
-    (tester) async {
-      final fake = FakeCore();
-      fake.state['diagnostics'] = {
-        'enabled': false,
-        'phase': 'off',
-        'message': '已关闭',
-        'instances': [],
-        'clips': [],
-        'activeIncidentId': '',
-        'sessionLedgers': [
-          {
-            'clientSessionId': 'cs-anton-1',
-            'launchInstanceId': 'slot-1#launch-1',
-            'pid': 2001,
-            'processCreatedUtc': '2026-11-11T00:00:00Z',
-            'running': true,
-            'startedUtc': '2026-11-11T00:00:00Z',
-            'endedUtc': null,
-            'incidentId': null,
-            'receiverCharacterId': null,
-            'receiverCharacterName': null,
-            'associationSource': null,
-            'currentEntryId': null,
-            'sceneEpoch': 0,
-            'eventCount': 3,
-            'observationCount': 0,
-          },
-        ],
-        'recentObservations': [],
-      };
-      mockDirectoryPicker(r'C:\Fixture\Exports\PurpleMagic-Incident.zip');
-      final model = LauncherController(client: fake);
-      await start(tester, controller: model, size: const Size(1280, 760));
-      expect(find.byKey(const Key('diagnostics-session-shortcut')), findsOneWidget);
-      await tester.tap(find.byKey(const Key('diagnostics-session-shortcut')));
-      await tester.pumpAndSettle();
-
-      await tester.enterText(
-        find.byKey(const Key('incident-id-input')),
-        'inc-team-sync-88',
-      );
-      await tester.tap(find.byKey(const Key('apply-incident-id')));
-      await tester.pumpAndSettle();
-      expect(fake.diagnosticArguments?['incidentId'], 'inc-team-sync-88');
-
-      await tester.enterText(
-        find.byKey(const Key('receiver-character-input')),
-        '本端红眼',
-      );
-      await tester.tap(find.byKey(const Key('bind-character-button')));
-      await tester.pumpAndSettle();
-      expect(fake.diagnosticArguments?['clientSessionId'], 'cs-anton-1');
-      expect(fake.diagnosticArguments?['receiverCharacterName'], '本端红眼');
-
-      await tester.tap(find.byKey(const Key('peer-scope-single')));
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byKey(const Key('peer-character-input')),
-        '不可见奶爸',
-      );
-      await tester.tap(find.byKey(const Key('onset-15')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('obs-missing')));
-      await tester.pumpAndSettle();
-      expect(fake.diagnosticArguments?['state'], 'missing');
-      expect(fake.diagnosticArguments?['peerScope'], 'single_peer');
-      expect(fake.diagnosticArguments?['peerCharacterName'], '不可见奶爸');
-      expect(fake.diagnosticArguments?['onsetOffsetSeconds'], 15);
-
-      await tester.tap(find.byKey(const Key('obs-recovered')));
-      await tester.pumpAndSettle();
-      expect(fake.diagnosticArguments?['state'], 'recovered_after_reentry');
-
-      await tester.tap(find.byKey(const Key('export-diagnostic-bundle')));
-      await tester.pumpAndSettle();
-      expect(
-        fake.calls.where((m) => m == 'diagnosticExportBundle').length,
-        1,
-      );
-      expect(
-        fake.diagnosticArguments?['path'],
-        r'C:\Fixture\Exports\PurpleMagic-Incident.zip',
-      );
-      expect(fake.diagnosticArguments?['incidentId'], 'inc-team-sync-88');
-      expect(find.textContaining('已保存：'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -1008,7 +932,6 @@ class FakeCore extends CoreClient {
         emit();
         return {'ok': true, 'state': state};
       case 'diagnosticExport':
-      case 'diagnosticExportBundle':
         diagnosticArguments = args;
         if (diagnosticFailure) throw StateError('诊断写入失败');
         emit();
@@ -1021,79 +944,6 @@ class FakeCore extends CoreClient {
             'incidents': 1,
           },
         };
-      case 'diagnosticSetIncident':
-        diagnosticArguments = args;
-        final nextIncident = args?['generateNew'] == true
-            ? 'inc-generated-01'
-            : (args?['incidentId'] as String? ?? 'inc-generated-01');
-        state['diagnostics'] = {
-          ...?state['diagnostics'] as Map<String, dynamic>?,
-          'activeIncidentId': nextIncident,
-        };
-        emit();
-        return {
-          'ok': true,
-          'state': state,
-          'diagnosticIncidentId': nextIncident,
-        };
-      case 'diagnosticAssociateCharacter':
-        diagnosticArguments = args;
-        final ledgers = List<Map<String, dynamic>>.from(
-          ((state['diagnostics'] as Map?)?['sessionLedgers'] as List? ?? [])
-              .map((e) => Map<String, dynamic>.from(e as Map)),
-        );
-        for (final row in ledgers) {
-          if (row['clientSessionId'] == args?['clientSessionId']) {
-            row['receiverCharacterName'] = args?['receiverCharacterName'];
-            row['associationSource'] = 'user_selected';
-          }
-        }
-        state['diagnostics'] = {
-          ...?state['diagnostics'] as Map<String, dynamic>?,
-          'sessionLedgers': ledgers,
-        };
-        emit();
-        return {'ok': true, 'state': state};
-      case 'diagnosticMarkEntry':
-        diagnosticArguments = args;
-        emit();
-        return {
-          'ok': true,
-          'state': state,
-          'diagnosticEntryId': 'entry-reentry-2',
-        };
-      case 'diagnosticReportObservation':
-        diagnosticArguments = args;
-        final obs = {
-          'clientSessionId': args?['clientSessionId'],
-          'launchInstanceId': 'slot-1#launch-1',
-          'pid': 2001,
-          'eventSeq': 5,
-          'observedUtc': '2026-11-11T00:01:00Z',
-          'entryId': 'entry-1',
-          'sceneEpoch': args?['state'] == 'recovered_after_reentry' ? 2 : 1,
-          'receiverCharacterName': '本端红眼',
-          'peerScope': args?['peerScope'],
-          'peerCharacterName': args?['peerCharacterName'],
-          'state': args?['state'],
-          'estimatedOnsetUtc': '2026-11-11T00:00:45Z',
-          'timeUncertaintyMs': args?['timeUncertaintyMs'],
-        };
-        final existingObs = List<Map<String, dynamic>>.from(
-          ((state['diagnostics'] as Map?)?['recentObservations'] as List? ?? [])
-              .map((e) => Map<String, dynamic>.from(e as Map)),
-        )..insert(0, obs);
-        final currentIncident =
-            (state['diagnostics'] as Map?)?['activeIncidentId'] as String? ?? '';
-        state['diagnostics'] = {
-          ...?state['diagnostics'] as Map<String, dynamic>?,
-          'activeIncidentId': currentIncident.isEmpty
-              ? 'inc-auto-01'
-              : currentIncident,
-          'recentObservations': existingObs,
-        };
-        emit();
-        return {'ok': true, 'state': state, 'diagnosticObservation': obs};
       case 'updateLauncher':
         launcherArguments = args;
         if (launcherError != null) throw StateError(launcherError!);

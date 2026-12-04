@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using ServerS5A3;
 
 namespace Dnf90.Launcher.Diagnostics;
@@ -10,6 +11,8 @@ internal sealed record DiagnosticContext(string CorrelationId, string Status, st
     string? ObservedAt, string? ReceivedAt, string? ServerInstance, ulong ConnectionGeneration,
     Dictionary<string, ContextValue> Fields, DiagnosticClock Clock)
 {
+    public int UnknownFieldCount { get; init; }
+    public string? EventKind { get; init; }
     internal static readonly string[] Keys = ["character_id", "character_name", "character_generation", "connection_id", "channel_id", "party_id", "party_generation", "dungeon_id", "map_id", "room", "instance_id", "settlement_phase", "boss_dead", "business_state", "reason_code"];
     internal static DiagnosticContext Unavailable(string correlation, string reason) => new(correlation, "unavailable", reason,
         "authenticated_game_session", null, null, null, 0, Keys.ToDictionary(k => k, _ => new ContextValue(null, "unavailable", reason)),
@@ -46,13 +49,18 @@ internal sealed class DiagnosticContextFeed : IDisposable
     {
         if (snapshot.Correlation_id != correlation || snapshot.Source != "authenticated_game_session" ||
             !Guid.TryParseExact(snapshot.Server_instance, "N", out _) ||
-            snapshot.Status is not ("current" or "last_known" or "waiting") || snapshot.Fields.Count != DiagnosticContext.Keys.Length)
+            snapshot.Status is not ("current" or "last_known" or "waiting") || snapshot.Fields is null || snapshot.Fields.Count > 64)
             throw new InvalidDataException("context_identity_invalid");
         _ = ParseTime(snapshot.Observed_at);
-        foreach (var key in DiagnosticContext.Keys) {
-            if (!snapshot.Fields.TryGetValue(key, out var field) || field.Status is not ("current" or "last_known" or "unavailable") ||
-                field.Reason.Length > 64 || field.Reason.Any(c => !(char.IsAsciiLetterOrDigit(c) || c == '_')) ||
-                field.Value is { } text && (text.Length > (key == "character_name" ? 64 : 128) || text.Any(char.IsControl)) ||
+        if (snapshot.Fields.Keys.Any(DiagnosticContextPolicy.IsSensitive)) throw new InvalidDataException("rejected_sensitive_key");
+        foreach (var key in DiagnosticContext.Keys)
+            if (!snapshot.Fields.ContainsKey(key)) throw new InvalidDataException("context_field_missing");
+        foreach (var (key, field) in snapshot.Fields) {
+            if (DiagnosticContextPolicy.IsSensitive(key)) throw new InvalidDataException("rejected_sensitive_key");
+            if (!Regex.IsMatch(key, "^[a-z0-9_]{1,64}$", RegexOptions.CultureInvariant) || field is null ||
+                field.Status is not ("current" or "last_known" or "unavailable") ||
+                field.Reason is null || field.Reason.Length > 64 || field.Reason.Any(c => !(char.IsAsciiLetterOrDigit(c) || c == '_')) ||
+                field.Value is { } text && (text.Length > 256 || text.Any(char.IsControl)) ||
                 (field.Status == "unavailable") != (field.Value is null)) throw new InvalidDataException("context_field_invalid");
         }
     }
@@ -67,7 +75,7 @@ internal sealed class DiagnosticContextFeed : IDisposable
             foreach (var e in reply.Events) {
                 Validate(e.Snapshot);
                 if (e.Sequence <= previous || e.Sequence > reply.Last_sequence || e.Snapshot.Server_instance != reply.Snapshot.Server_instance ||
-                    e.Kind is not ("context_changed" or "connection_changed" or "character_changed" or "settlement_changed" or "business_disconnect")) throw new InvalidDataException("context_event_invalid");
+                    e.Kind is null || !Regex.IsMatch(e.Kind, "^[a-z0-9_]{1,48}$", RegexOptions.CultureInvariant)) throw new InvalidDataException("context_event_invalid");
                 previous = e.Sequence;
             }
             static ulong CharacterGeneration(ContextSnapshot s) => s.Fields["character_generation"].Value is { } value
@@ -87,14 +95,15 @@ internal sealed class DiagnosticContextFeed : IDisposable
             var offset = ((serverReceived - sent).TotalMilliseconds + (serverSent - received).TotalMilliseconds) / 2;
             var clock = new DiagnosticClock("authenticated_server_utc", stableClock ? offset : null, stableClock ? uncertainty : null,
                 (int)DateTimeOffset.Now.Offset.TotalMinutes, stableClock ? "estimated" : "local_clock_changed");
-            DiagnosticContext Convert(ContextSnapshot s) => new(correlation, s.Status, "", s.Source, s.Observed_at, received.UtcDateTime.ToString("O"), s.Server_instance,
-                s.Connection_generation, new(s.Fields), clock);
+            DiagnosticContext Convert(ContextSnapshot s) => DiagnosticContextPolicy.Project(new(correlation, s.Status, "", s.Source, s.Observed_at, received.UtcDateTime.ToString("O"), s.Server_instance,
+                s.Connection_generation, s.Fields, clock));
             var result = new List<(string, DiagnosticContext)>();
             var generation = context.ConnectionGeneration;
             foreach (var e in reply.Events.Where(e => e.Sequence > sequence)) {
                 if (e.Snapshot.Connection_generation < generation) continue;
                 generation = e.Snapshot.Connection_generation;
-                result.Add((e.Kind, Convert(e.Snapshot)));
+                var known = e.Kind is "context_changed" or "connection_changed" or "character_changed" or "settlement_changed" or "business_disconnect";
+                result.Add((known ? e.Kind : "server_context_event", Convert(e.Snapshot) with { EventKind = e.Kind }));
             }
             if (reply.Snapshot.Connection_generation < generation) throw new InvalidDataException("context_generation_regressed");
             context = Convert(reply.Snapshot);
@@ -125,7 +134,7 @@ internal sealed class DiagnosticContextFeed : IDisposable
                     lastFailure = null;
                 } catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { break; }
                 catch (Exception error) {
-                    var reason = error is ContextUnavailableException ? "endpoint_unavailable" : error is InvalidDataException or FormatException or JsonException ? "invalid_response" : "request_failed";
+                    var reason = error is InvalidDataException { Message: "rejected_sensitive_key" } ? "rejected_sensitive_key" : error is ContextUnavailableException ? "endpoint_unavailable" : error is InvalidDataException or FormatException or JsonException ? "invalid_response" : "request_failed";
                     if (lastFailure != reason && !lifetime.IsCancellationRequested) observed("server_context_unavailable", MarkUnavailable(reason));
                     lastFailure = reason;
                     if (reason == "endpoint_unavailable") break;

@@ -14,6 +14,10 @@ public sealed record Payload(string Version, long Size, string Sha256, Dictionar
 }
 public sealed record Seed(string Product, string PayloadSha256, string Version);
 public sealed record Prepared(string Directory, bool Reused);
+public sealed class PortableMetadataException : IOException
+{
+    public PortableMetadataException() : base("便携缓存的 .portable.json 缺失或损坏，无法确认目录归属。现有配置和已更新程序已保留，请联系管理员检查此缓存目录。") { }
+}
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(Payload))]
@@ -55,7 +59,18 @@ public static class PortableCache
         {
             SafeFiles.NoLinks(path);
             try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
-            catch (IOException) when (Environment.TickCount64 < deadline) { Thread.Sleep(100); }
+            catch (IOException error) when (IsSharingViolation(error) && Environment.TickCount64 < deadline) { Thread.Sleep(100); }
+        }
+    }
+
+    private static bool IsSharingViolation(IOException error) => (error.HResult & 0xffff) is 32 or 33;
+    internal static void MoveWithRetry(string source, string destination, Action<string, string>? move = null, Action<int>? delay = null)
+    {
+        move ??= Directory.Move; delay ??= Thread.Sleep;
+        for (var retry = 0; ; retry++) {
+            SafeFiles.NoLinks(source); SafeFiles.NoLinks(destination);
+            try { move(source, destination); return; }
+            catch (IOException error) when (IsSharingViolation(error) && retry < 5) { delay(100 << retry); }
         }
     }
 
@@ -72,10 +87,19 @@ public static class PortableCache
         SafeFiles.NoLinks(directory);
         var seedFile = Path.Combine(directory, ".portable.json");
         SafeFiles.NoLinks(seedFile);
-        var seed = JsonSerializer.Deserialize(File.ReadAllBytes(seedFile), PortableJson.Default.Seed);
+        // Unknown directories must remain untouched, including lock-file creation.
+        if (!File.Exists(seedFile)) throw new PortableMetadataException();
+        using var gate = Gate(Path.Combine(directory, ".launcher-install.lock"));
+        Seed? seed;
+        try {
+            using var stream = File.OpenRead(seedFile);
+            if (stream.Length is <= 0 or > 16384) throw new PortableMetadataException();
+            seed = JsonSerializer.Deserialize(stream, PortableJson.Default.Seed);
+            if (seed is null) throw new PortableMetadataException();
+        }
+        catch (Exception error) when (error is JsonException or FileNotFoundException) { throw new PortableMetadataException(); }
         if (seed?.Product != Product || seed.PayloadSha256 != payload.Sha256)
             throw new InvalidDataException("该目录不是此便携包创建的，已保留原文件。");
-        using var gate = Gate(Path.Combine(directory, ".launcher-install.lock"));
         VerifyFile(Path.Combine(directory, "launcher.id"), payload.Files["launcher.id"]);
         VerifyFile(Path.Combine(directory, "DNF90Launcher.exe"), payload.Files["DNF90Launcher.exe"]);
         // app is intentionally mutable: signed self-updates own it. Never compare
@@ -141,7 +165,7 @@ public static class PortableCache
         SafeFiles.Atomic(Path.Combine(stage, ".portable.json"), JsonSerializer.SerializeToUtf8Bytes(seed, PortableJson.Default.Seed));
         // Same-volume rename publishes a complete installation. Incomplete stages
         // from interruption are never used, overwritten or recursively deleted.
-        Directory.Move(stage, destination);
+        MoveWithRetry(stage, destination);
         return new(destination, false);
     }
 }

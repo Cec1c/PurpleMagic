@@ -47,9 +47,8 @@ if (args.Length == 1 && args[0] == "--native-plugin-update") {
 }
 
 if (args.Length == 2 && args[0] == "--diagnostic-benchmark") { await DiagnosticBenchmark.Run(args[1]); return; }
-if (args.Length == 1 && args[0] == "--diagnostic-at5t-child") { DiagnosticChecks.MemoryChild(true); return; }
-if (args.Length == 1 && args[0] == "--diagnostic-memory-child") { DiagnosticChecks.MemoryChild(); return; }
-if (args.Length == 1 && args[0] == "--socket-fixture-child") { await ContractDiagnosticsChecks.SocketFixtureChild(); return; }
+if (args.Length == 1 && args[0] == "--diagnostic-process-child") { DiagnosticChecks.ProcessChild(); return; }
+if (args.Length == 1 && args[0] == "--socket-fixture-child") { await DiagnosticsChecks.SocketFixtureChild(); return; }
 
 var passed = 0;
 void Check(bool condition, string name) { if (!condition) throw new Exception(name); passed++; Console.WriteLine("PASS " + name); }
@@ -61,7 +60,7 @@ try
     AntiCheatChecks.Policy(temp, Check);
     await DiagnosticChecks.Run(temp, Check);
     await DiagnosticContextChecks.Run(temp, Check);
-    await ContractDiagnosticsChecks.Run(temp, Check);
+    await DiagnosticsChecks.Run(Check);
     using var key = RSA.Create(2048);
     var root = new PlayerProfile("https://accounts.example.test", new string('a', 64), key.ExportSubjectPublicKeyInfoPem(), "https://accounts.example.test/old-wpf-settings", "192.0.2.1", 7001, new string('b', 64), new string('c', 64), "");
     await CrashDiagnosticsChecks.Consent(temp, root, Check);
