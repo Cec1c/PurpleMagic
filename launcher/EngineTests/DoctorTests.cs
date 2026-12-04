@@ -34,6 +34,7 @@ internal static class DoctorTests
         void Reject(Action action, string label) { try { action(); } catch (Exception e) when (e is InvalidDataException or IOException or InvalidOperationException or JsonException or UnauthorizedAccessException) { check(true, label); return; } throw new Exception("accepted: " + label); }
         async Task RejectAsync(Func<Task> action, string label) { try { await action(); } catch (Exception e) when (e is InvalidDataException or IOException or InvalidOperationException or JsonException or UnauthorizedAccessException) { check(true, label); return; } throw new Exception("accepted: " + label); }
         var root = Path.Combine(temporary, "doctor"); Directory.CreateDirectory(root);
+        await DoctorSystemChecks.Run(root, check);
         var client = Path.Combine(root, "client"); ClientDirectoryChecks.SeedClientStructure(client);
         var state = Path.Combine(root, "state"); Directory.CreateDirectory(state);
         using var key = RSA.Create(2048);
@@ -105,7 +106,7 @@ internal static class DoctorTests
         var original=File.ReadAllBytes(plan.CanonicalExePath); File.WriteAllText(plan.CanonicalExePath,"same path different binary");
         Reject(()=>new DoctorFileIdentity(plan.CanonicalExePath,profile).Dispose(),"doctor same path different binary denied"); File.WriteAllBytes(plan.CanonicalExePath,original);
         using(var bounded=new CancellationTokenSource(TimeSpan.FromSeconds(10)))
-            await DoctorSystem.Run("$ErrorActionPreference='Stop';$q=[Console]::In.ReadToEnd()|ConvertFrom-Json;New-Item -ItemType Junction -Path (Join-Path $q.exePath 'linked-client') -Target (Join-Path $q.exePath 'client')|Out-Null;'{}'",new(root),bounded.Token);
+            await DoctorSystem.Run("Microsoft.PowerShell.Core\\Import-Module ($PSHOME+'\\Modules\\Microsoft.PowerShell.Management\\Microsoft.PowerShell.Management.psd1') -ErrorAction Stop; $ErrorActionPreference='Stop';$q=[Console]::In.ReadToEnd()|ConvertFrom-Json;New-Item -ItemType Junction -Path (Join-Path $q.exePath 'linked-client') -Target (Join-Path $q.exePath 'client')|Out-Null;'{}'",new(root),bounded.Token);
         var link=Path.Combine(root,"linked-client");
         try {
             Reject(()=>new DoctorFileIdentity(Path.Combine(link,"DNF.exe"),profile).Dispose(),"doctor executable junction substitution rejected before hashing");

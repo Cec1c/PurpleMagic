@@ -6,6 +6,8 @@
 
 每次扫描最多一项同类系统工作。安全软件与防火墙的等待预算为 1.5 秒，其他检查不超过 1.95 秒；超时、拒访和不可用显示跳过。同步 Windows 查询通过固定脚本、JSON 标准输入和可结束的子进程运行，不接收脚本文本。重复扫描不会累积同一项未结束的系统任务。
 
+PowerShell 子进程只保留系统模块搜索目录，脚本先关闭模块自动加载，再从系统绝对路径导入所需模块及依赖，调用时限定模块名。读取、提权修复与撤销共用这一执行边界。
+
 ## 修复操作
 
 - 防火墙修复通过 Windows UAC 请求授权。辅助进程双向校验管道对端、同用户、同会话、同可执行路径及父进程创建时间，接收有效期不超过 60 秒的一次性计划。执行时重新验签 bootstrap，并持有拒绝写入与删除的 DNF.exe 句柄校验真实路径及完整摘要。
@@ -35,4 +37,4 @@ python scripts/test_diagnostics_analysis.py
 python scripts/test_doctor_host.py --exe <NativeAOT-Host> --profile <loopback-profile.json> --output <new-output-directory>
 ```
 
-Doctor 的 102 条聚焦断言也可由 EngineTests 的 `--doctor-check <new-directory>` 正常入口执行。它们覆盖十二项检查、单飞超时、持锁文件身份、链接替换拒绝、UAC 取消、策略漂移拒绝、锁占用、缓存保留与长路径隔离、真实 Windows 进程身份门禁、双向 UDP 向量与回环、报告脱敏。测试使用隔离文件和防火墙替身，不写本机防火墙。交审另附标准版、AC、Flutter、Windows Release、NativeAOT 和实际 RPC 的日志及产物摘要。真实 UAC 同意/取消、真实防火墙增删和游戏服探针联调属于实机验收。
+Doctor 的 110 条聚焦断言也可由 EngineTests 的 `--doctor-check <new-directory>` 正常入口执行。它们覆盖十二项检查、单飞超时、持锁文件身份、链接替换拒绝、UAC 取消、策略漂移拒绝、锁占用、缓存保留与长路径隔离、真实 Windows 进程身份门禁、双向 UDP 向量与回环、报告脱敏，以及临时假模块的正向对照和正式入口隔离。模块回归执行真实系统只读查询并核对命令来源；策略修改使用防火墙替身，不写本机防火墙。交审另附标准版、AC、Flutter、Windows Release、NativeAOT 和实际 RPC 的日志及产物摘要。真实 UAC 同意/取消、真实防火墙增删和游戏服探针联调属于实机验收。
