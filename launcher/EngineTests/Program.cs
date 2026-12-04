@@ -47,6 +47,11 @@ if (args.Length == 1 && args[0] == "--native-plugin-update") {
 }
 
 if (args.Length == 2 && args[0] == "--diagnostic-benchmark") { await DiagnosticBenchmark.Run(args[1]); return; }
+if (args.Length == 2 && args[0] == "--doctor-check") {
+    var count = 0;
+    await DoctorTests.Run(Path.GetFullPath(args[1]), (ok, name) => { if (!ok) throw new Exception(name); count++; Console.WriteLine("PASS " + name); });
+    Console.WriteLine("PASS TOTAL " + count + " doctor checks; isolated data only."); return;
+}
 if (args.Length == 1 && args[0] == "--diagnostic-process-child") { DiagnosticChecks.ProcessChild(); return; }
 if (args.Length == 1 && args[0] == "--socket-fixture-child") { await DiagnosticsChecks.SocketFixtureChild(); return; }
 
@@ -61,6 +66,7 @@ try
     await DiagnosticChecks.Run(temp, Check);
     await DiagnosticContextChecks.Run(temp, Check);
     await DiagnosticsChecks.Run(Check);
+    await DoctorTests.Run(temp, Check);
     using var key = RSA.Create(2048);
     var root = new PlayerProfile("https://accounts.example.test", new string('a', 64), key.ExportSubjectPublicKeyInfoPem(), "https://accounts.example.test/old-wpf-settings", "192.0.2.1", 7001, new string('b', 64), new string('c', 64), "");
     await CrashDiagnosticsChecks.Consent(temp, root, Check);

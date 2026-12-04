@@ -7,7 +7,7 @@ import 'package:flutter/services.dart';
 
 import 'launcher_controller.dart';
 import 'news_body.dart';
-import 'diagnostics_panel.dart';
+import 'doctor_panel.dart';
 import 'account_security_panel.dart';
 import 'launcher_account_field.dart';
 export 'launcher_controller.dart';
@@ -295,6 +295,13 @@ class _PreviewHomeState extends State<PreviewHome> {
         top: 17,
         child: Row(
           children: [
+            TextButton.icon(
+              key: const Key('launcher-doctor-entry'),
+              onPressed: _diagnostics,
+              style: TextButton.styleFrom(backgroundColor: const Color(0x33221f30), shape: const StadiumBorder(side: BorderSide(color: Color(0x44e3cfa9)))),
+              icon: const Icon(Icons.health_and_safety_outlined, size: 16),
+              label: const Text('遇到问题？点我错误诊断', style: TextStyle(fontSize: 11, color: gold)),
+            ),
             if (model.diagnosticsEnabled)
               TextButton.icon(
                 key: const Key('diagnostics-active'),
@@ -354,11 +361,10 @@ class _PreviewHomeState extends State<PreviewHome> {
             const SizedBox(width: 16),
             _link(
               '使用帮助',
-              () => _article(
-                '开启你的阿拉德之旅',
-                '选择包含 ImagePacks2 等完整游戏资源的客户端目录，检查更新后输入账号密码。\n\n若选择了外层文件夹，登录器会自动向下探测一层客户端子目录。更新前请退出游戏；记住账号不会保存密码。',
-              ),
+              () => _article('开启你的阿拉德之旅', '选择包含 ImagePacks2 等完整游戏资源的客户端目录，检查更新后输入账号密码。\n\n若选择了外层文件夹，登录器会自动向下探测一层客户端子目录。更新前请退出游戏；记住账号不会保存密码。'),
             ),
+            const SizedBox(width: 12),
+            _link('错误诊断', _diagnostics),
           ],
         ),
       ),
@@ -734,7 +740,7 @@ class _PreviewHomeState extends State<PreviewHome> {
               height: 20,
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: Tooltip(
+                child: Row(children: [Expanded(child: Tooltip(
                   message: error,
                   child: Text(
                     error,
@@ -746,7 +752,10 @@ class _PreviewHomeState extends State<PreviewHome> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                ),
+                )), if (error.isNotEmpty || model.phase == UpdatePhase.error)
+                  InkWell(key: const Key('doctor-error-banner'), onTap: () => _diagnostics(lastFailureStage: error.isNotEmpty ? 'login' : 'update', lastFailureCode: RegExp(r'C0[1-4]|G01|225|740|126|193|577|0x[0-9a-fA-F]{8}').firstMatch('$error ${model.message}')?.group(0)),
+                    child: const Text('一键诊断原因 →', style: TextStyle(fontSize: 10, color: gold))),
+                ]),
               ),
             ),
             if (!registering) ...[
@@ -1331,7 +1340,7 @@ class _PreviewHomeState extends State<PreviewHome> {
     }
   }
 
-  Future<void> _diagnostics() => showDialog<void>(
+  Future<void> _diagnostics({String? lastFailureStage, String? lastFailureCode}) => showDialog<void>(
     context: context,
     builder: (context) => Dialog(
       backgroundColor: Colors.transparent,
@@ -1339,8 +1348,8 @@ class _PreviewHomeState extends State<PreviewHome> {
         solid: model.reducedEffects,
         color: const Color(0xe5221f30),
         child: SizedBox(
-          width: 640,
-          child: DiagnosticsPanel(model: model),
+          width: 720,
+          child: DoctorPanel(model: model, lastFailureStage: lastFailureStage, lastFailureCode: lastFailureCode),
         ),
       ),
     ),
@@ -1432,7 +1441,7 @@ class _PreviewHomeState extends State<PreviewHome> {
                         color: violet,
                       ),
                       title: const Text(
-                        '增强诊断日志',
+                        '错误诊断与日志中心',
                         style: TextStyle(fontSize: 13),
                       ),
                       subtitle: Text(

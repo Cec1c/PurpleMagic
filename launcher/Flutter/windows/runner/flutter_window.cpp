@@ -2,6 +2,9 @@
 
 #include <optional>
 #include <algorithm>
+#include <vector>
+#include <shlobj.h>
+#include <shellapi.h>
 #include <flutter/standard_method_codec.h>
 #include <dwmapi.h>
 #include <shobjidl.h>
@@ -16,6 +19,62 @@ namespace {
 constexpr UINT kTrayMessage = WM_APP + 1;
 constexpr UINT kTrayOpen = 1;
 constexpr UINT kTrayExit = 2;
+std::vector<std::wstring> diagnostic_exports;
+
+std::wstring WidePath(const std::string& text) {
+  if (text.find('\0') != std::string::npos || text.size() > 32000) return {};
+  const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()), nullptr, 0);
+  if (size <= 0) return {};
+  std::wstring result(size, L'\0');
+  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()), result.data(), size);
+  return result;
+}
+bool DiagnosticPath(const std::wstring& path, bool existing) {
+  if (path.size() < 4 || path[1] != L':' || path[2] != L'\\' || path.find(L':', 2) != std::wstring::npos) return false;
+  wchar_t full[32768];
+  const DWORD size = GetFullPathNameW(path.c_str(), 32768, full, nullptr);
+  if (!size || size >= 32768 || _wcsicmp(full, path.c_str()) != 0) return false;
+  for (size_t i = 3; i <= path.size(); ++i) {
+    if (i != path.size() && path[i] != L'\\') continue;
+    const DWORD attrs = GetFileAttributesW(path.substr(0, i).c_str());
+    if (attrs == INVALID_FILE_ATTRIBUTES) {
+      if (i == path.size() && !existing && GetLastError() == ERROR_FILE_NOT_FOUND) continue;
+      return false;
+    }
+    if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) return false;
+  }
+  return true;
+}
+void ApproveDiagnosticExport(const std::string& selected) {
+  auto path = WidePath(selected);
+  if (!DiagnosticPath(path, false) || path.size() < 4 || _wcsicmp(path.c_str() + path.size() - 4, L".zip") != 0) return;
+  diagnostic_exports.push_back(path);
+  if (diagnostic_exports.size() > 16) diagnostic_exports.erase(diagnostic_exports.begin());
+}
+HRESULT RevealDiagnostic(const flutter::EncodableValue* arguments) {
+  const auto* fields = arguments ? std::get_if<flutter::EncodableMap>(arguments) : nullptr;
+  if (!fields || fields->size() != 1) return E_INVALIDARG;
+  const auto field = fields->find(flutter::EncodableValue("path"));
+  const auto* text = field == fields->end() ? nullptr : std::get_if<std::string>(&field->second);
+  if (!text) return E_INVALIDARG;
+  const auto path = WidePath(*text);
+  if (!DiagnosticPath(path, true)) return E_INVALIDARG;
+  const bool approved = std::any_of(diagnostic_exports.begin(), diagnostic_exports.end(), [&](const auto& file) {
+    return _wcsicmp(file.c_str(), path.c_str()) == 0 || _wcsicmp(file.substr(0, file.find_last_of(L'\\')).c_str(), path.c_str()) == 0;
+  });
+  if (!approved) return E_ACCESSDENIED;
+  HANDLE handle = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+  if (handle == INVALID_HANDLE_VALUE) return HRESULT_FROM_WIN32(GetLastError());
+  wchar_t actual[32768];
+  const DWORD size = GetFinalPathNameByHandleW(handle, actual, 32768, FILE_NAME_NORMALIZED);
+  HRESULT hr = E_ACCESSDENIED;
+  if (size > 4 && size < 32768 && _wcsicmp(actual + 4, path.c_str()) == 0) {
+    PIDLIST_ABSOLUTE item = nullptr;
+    hr = SHParseDisplayName(path.c_str(), nullptr, &item, 0, nullptr);
+    if (SUCCEEDED(hr)) { hr = SHOpenFolderAndSelectItems(item, 0, nullptr, 0); CoTaskMemFree(item); }
+  }
+  CloseHandle(handle); return hr;
+}
 
 HRESULT SaveDiagnosticFile(HWND owner, const flutter::EncodableValue* arguments,
                            bool /*bundle_zip*/, std::string* selected) {
@@ -157,9 +216,16 @@ bool FlutterWindow::OnCreate() {
           } else if (FAILED(hr) || selected.empty()) {
             result->Error("picker_failed", "无法读取所选位置，请重试。");
           } else {
+            if (name != "chooseDirectory") ApproveDiagnosticExport(selected);
             result->Success(flutter::EncodableValue(selected));
           }
           return;
+        } else if (name == "openWindowsSecurity") {
+          // Fixed URI only; no caller-provided executable, URI or arguments.
+          const auto opened = reinterpret_cast<INT_PTR>(ShellExecuteW(window, L"open", L"windowsdefender://threat", nullptr, nullptr, SW_SHOWNORMAL));
+          if (opened <= 32) { result->Error("security_unavailable", "无法打开 Windows 安全中心。"); return; }
+        } else if (name == "revealInExplorer") {
+          if (FAILED(RevealDiagnostic(call.arguments()))) { result->Error("reveal_rejected", "仅可定位本次选择保存且已存在的诊断包或所在目录。"); return; }
         } else if (name == "minimize") {
           ShowWindow(window, SW_MINIMIZE);
         } else if (name == "maximize") {

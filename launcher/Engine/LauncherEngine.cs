@@ -8,6 +8,7 @@ using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 using ServerS5A3;
 using Dnf90.Launcher.Diagnostics;
+using Dnf90.Launcher.Doctor;
 #if ANTICHEAT
 using Dnf90.Launcher.AntiCheat;
 #endif
@@ -39,9 +40,14 @@ public sealed class LauncherEngine : IDisposable
     private bool guardClosing;
 #endif
     private readonly DiagnosticService diagnostics;
+    private readonly DoctorService doctor = new();
+    private readonly DoctorFixer doctorFixer = new();
+    private DiagnosticGrant? doctorGrant;
+    private Process? doctorGame;
+    private string? recentFailure;
     public event Action<State>? Changed;
     private State state = new("ready", "正在读取本机设置…", 0, 0, 0, false, false, false, "本服批准源", "", new(), []);
-    public State State { get => state with { Diagnostics = diagnostics?.Status }; private set => state = value; }
+    public State State { get => state with { Diagnostics = diagnostics?.Status, Doctor = doctor.Latest }; private set => state = value; }
     private PlayerProfile Profile => bootstrap?.Profile ?? root;
     public LauncherEngine(PlayerProfile trusted, string dataDirectory)
     {
@@ -74,6 +80,7 @@ public sealed class LauncherEngine : IDisposable
         previousUpdateOutcome = BundleInstaller.ReadOutcome(install);
         diagnostics = new(stateRoot);
         diagnostics.Changed += () => Changed?.Invoke(State);
+        doctor.Changed += () => Changed?.Invoke(State);
         diagnostics.Configure(preferences.Diagnostics ?? new(), preferences.ClientDirectory, Profile.PvfSha256, bootstrap?.Sequence ?? 0, Profile, bootstrap?.Content?.Version, bootstrap?.Content?.SourceId);
         var startupMessage = previousUpdateFailure ??
             (discovered
@@ -439,6 +446,7 @@ public sealed class LauncherEngine : IDisposable
             }
             games.Add((input.Account.Trim(), game));
             diagnostics.Track(game, executable, handoffMode);
+            doctorGame = game; doctorGrant = reply.Diagnostics;
             diagnostics.Event("process_started", stageClock.Elapsed.TotalMilliseconds);
             preferences = preferences with { Account = preferences.RememberAccount ? input.Account.Trim() : "" };
             SafeFiles.Atomic(Path.Combine(stateRoot, "preferences.json"), JsonSerializer.SerializeToUtf8Bytes(preferences, WireJson.Default.Preferences));
@@ -483,7 +491,66 @@ public sealed class LauncherEngine : IDisposable
     }
     public Task<DiagnosticExport> ExportDiagnostics(string sessionId, string target) => diagnostics.Export(sessionId, target);
     public Task ElevateDiagnostics(string sessionId) => diagnostics.Elevate(sessionId);
-    public void RecordDiagnosticError(Exception error) => diagnostics.Failure("operation_error", error);
+    public void RecordDiagnosticError(Exception error) { recentFailure = DoctorText.Clean(FormatUserError(error)); diagnostics.Failure("operation_error", error); }
+    private DoctorContext DoctorContext() => new(Profile, preferences.ClientDirectory, stateRoot, bootstrap?.Content, diagnostics.Status,
+        recentFailure ?? previousUpdateFailure, doctorGame is not null && !HasProcessExited(doctorGame) ? doctorGrant : null);
+    public async Task<DoctorReport> RunDoctor(string? lastFailureStage = null, string? lastFailureCode = null)
+    {
+        if (!await operation.WaitAsync(0)) throw new InvalidOperationException("当前操作完成后再运行体检。");
+        try {
+            var context = DoctorContext();
+            if (lastFailureStage is "login" or "update" or "launch" or "channel") {
+                var code = System.Text.RegularExpressions.Regex.IsMatch(lastFailureCode ?? "", @"\A(?:C0[1-4]|G01|225|740|126|193|577|0x[0-9a-fA-F]{8})\z") ? lastFailureCode : "";
+                var focus = code == "225" ? "03_security" : code is "C01" or "C02" or "C03" or "C04" or "G01" ? "09_channel" : code is "126" or "193" ? "05_runtime" : lastFailureStage == "update" ? "02_files" : "12_recent";
+                context = context with { FocusedCheck = focus, RecentFailure = context.RecentFailure ?? "最近一次操作失败" + (code == "" ? "。" : "，错误码 " + code + "。") };
+            }
+            return await doctor.Run(context);
+        }
+        finally { operation.Release(); }
+    }
+    public async Task<DoctorFixReceipt> FixDoctor(DoctorFixRequest request)
+    {
+        if (request.Action is not ("close_processes" or "clean_cache" or "reset_config" or "repair_client" or "firewall_allow" or "firewall_undo"))
+            throw new InvalidDataException("未知诊断修复操作。");
+        if (!await operation.WaitAsync(0)) throw new InvalidOperationException("当前操作完成后再执行修复。");
+        DoctorFixReceipt receipt;
+        try {
+            if (request.Action != "close_processes" && !request.Confirmed) throw new InvalidOperationException("请先确认修复操作。");
+            var context = DoctorContext();
+            switch (request.Action) {
+                case "close_processes": receipt = await doctorFixer.Close(context, request); break;
+                case "clean_cache": receipt = await Task.Run(() => DoctorFixer.Clean(context)); break;
+                case "reset_config":
+                    var reset = GameConfiguration.Reset(confirmed: true);
+                    receipt = new(request.Action, true, reset.Reset ? "DNF.cfg 已备份并重置。" : "未发现 DNF.cfg，无需重置。", DateTimeOffset.UtcNow.ToString("O")); break;
+                case "repair_client":
+                    EnsureValidClientDirectory(); RequireNoGames(); await CheckCore(); await InstallContent();
+                    receipt = new(request.Action, true, "客户端已通过签名校验与修复。", DateTimeOffset.UtcNow.ToString("O")); break;
+                case "firewall_allow": case "firewall_undo":
+                    DoctorFixer.RequireClient(context.ClientDirectory);
+                    using (var limit = new CancellationTokenSource(TimeSpan.FromSeconds(2))) {
+                        var current = await DoctorSystem.Firewall(context.ClientDirectory, limit.Token);
+                        if (request.Action == "firewall_allow") DoctorFirewall.RequireNoBlock(current);
+                        var plan = new DoctorFirewallPlan(Guid.NewGuid().ToString("N"), request.Action == "firewall_allow" ? DoctorFirewallAction.EnsureDnfAllowRules : DoctorFirewallAction.UndoOwnedDnfRules,
+                            DateTimeOffset.UtcNow.AddSeconds(60).ToString("O"), Path.GetFullPath(Path.Combine(context.ClientDirectory, "DNF.exe")), stateRoot, DoctorFirewall.Fingerprint(current));
+                        receipt = await DoctorElevatedHelper.Start(plan);
+                    }
+                    break;
+                default: throw new InvalidDataException("未知诊断修复操作。");
+            }
+        } catch (Exception error) {
+            receipt = new(request.Action, false, DoctorText.Clean(FormatUserError(error)), DateTimeOffset.UtcNow.ToString("O"));
+        } finally { download = null; operation.Release(); }
+        // Confirmation tokens are ephemeral UI state, never retained/exported.
+        doctor.AddReceipt(receipt with { ConfirmationId = null }); return receipt;
+    }
+    public async Task<DiagnosticExport> ExportDoctor(string target)
+    {
+        var report = doctor.Latest;
+        if (report is null || report.Running) throw new InvalidOperationException("请先完成体检再导出。");
+        var latest = diagnostics.Status.Clips.FirstOrDefault();
+        return latest is null ? await Task.Run(() => DiagnosticStorage.ExportDoctorOnly(report, target)) : await diagnostics.Export(latest.SessionId, target, report);
+    }
     public void StopProtectedGames()
     {
 #if ANTICHEAT

@@ -2,6 +2,7 @@ using System.Text.Json;
 using ServerS5A3;
 using Dnf90.Launcher;
 using Dnf90.Launcher.Diagnostics;
+using Dnf90.Launcher.Doctor;
 
 if (args.Length > 0 && args[0] == "--diagnostic-observer") { Environment.Exit(await DiagnosticObserver.Run(args)); return; }
 
@@ -10,6 +11,7 @@ Console.OutputEncoding = new System.Text.UTF8Encoding(false);
 
 using var profileStream = typeof(Program).Assembly.GetManifestResourceStream("profile.json")!;
 var profile = JsonSerializer.Deserialize(profileStream, CoreJson.Default.PlayerProfile)!;
+if (args.Length > 0 && args[0] == "--doctor-fix") { Environment.Exit(await DoctorElevatedHelper.Run(args, profile)); return; }
 if (args.Length == 1 && args[0] == "--build-flavor") {
     profile.AntiCheat?.Validate();
 #if !ANTICHEAT
@@ -47,6 +49,15 @@ async Task Dispatch(Request request)
         switch (request.Method)
         {
             case "initialize": break;
+            case "doctorRun":
+                await engine.RunDoctor(request.Args.TryGetProperty("lastFailureStage", out var stage) ? stage.GetString() : null,
+                    request.Args.TryGetProperty("lastFailureCode", out var code) ? code.GetString() : null); break;
+            case "doctorFix":
+                var fix = await engine.FixDoctor(request.Args.Deserialize(WireJson.Default.DoctorFixRequest) ?? throw new InvalidDataException());
+                Respond(new(request.Id, true, State: engine.State, DoctorFix: fix)); return;
+            case "doctorExportBundle":
+                var doctorExport = await engine.ExportDoctor(request.Args.GetProperty("path").GetString()!);
+                Respond(new(request.Id, true, State: engine.State, DiagnosticExport: doctorExport)); return;
             case "health": engine.ReportHealthy(request.Args.GetProperty("path").GetString()!); break;
             case "check": await engine.Check(); break;
             case "autoUpdate":
