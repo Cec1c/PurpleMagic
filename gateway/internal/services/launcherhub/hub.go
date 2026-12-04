@@ -58,6 +58,12 @@ type Hub struct {
 }
 
 func New(c Config) (*Hub, error) {
+	if c.PublicPrefix == "" {
+		c.PublicPrefix = "/launcher/v2"
+	}
+	if c.PublicPrefix != "/launcher/v2" && c.PublicPrefix != "/launcher/anticheat/v2" {
+		return nil, errors.New("invalid launcher public prefix")
+	}
 	if c.AdminListen == "" || !digestPattern.MatchString(c.AdminTokenSHA256) || c.DataDir == "" {
 		return nil, errors.New("hub requires admin listener, SHA256 token and private data directory")
 	}
@@ -68,6 +74,9 @@ func New(c Config) (*Hub, error) {
 	var p Profile
 	if e = json.Unmarshal(pRaw, &p); e != nil {
 		return nil, e
+	}
+	if p.DownloadTransportPolicy == "cloud-only" && c.OpenList == nil && c.Baidu == nil {
+		return nil, errors.New("cloud-only profile requires cloud delivery")
 	}
 	if e = p.validateDirectory(); e != nil {
 		return nil, e
@@ -121,6 +130,9 @@ func New(c Config) (*Hub, error) {
 		h.state = saved
 	} else if !os.IsNotExist(e) {
 		return nil, e
+	}
+	if h.state.Published.Profile.DownloadTransportPolicy == "cloud-only" && c.OpenList == nil && c.Baidu == nil {
+		return nil, errors.New("published cloud-only profile requires cloud delivery")
 	}
 	if e = h.state.Published.Profile.validateDirectory(); e != nil {
 		return nil, e
@@ -317,7 +329,7 @@ func (h *Hub) PublicHandler() http.Handler {
 		if r.URL.RawQuery == "" && r.URL.RawPath == "" && (r.Method == "GET" || r.Method == "HEAD") && (h.serveBundle(w, r) || h.serveContentBlob(w, r)) {
 			return
 		}
-		if r.URL.Path != "/launcher/v2/bootstrap.json" || r.URL.RawQuery != "" || (r.Method != "GET" && r.Method != "HEAD") {
+		if r.URL.Path != h.cfg.PublicPrefix+"/bootstrap.json" || r.URL.RawQuery != "" || (r.Method != "GET" && r.Method != "HEAD") {
 			http.NotFound(w, r)
 			return
 		}

@@ -8,12 +8,15 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,8 +35,14 @@ type Artifact struct {
 	Size int64  `json:"size"`
 }
 type cached struct {
-	url   string
-	until time.Time
+	url        string
+	until      time.Time
+	resolvedAt time.Time
+}
+type inflight struct {
+	done chan struct{}
+	url  string
+	err  error
 }
 type Resolver struct {
 	cfg       Config
@@ -43,6 +52,10 @@ type Resolver struct {
 	mu        sync.Mutex
 	cache     map[string]cached
 	slots     chan struct{}
+	flights   map[string]*inflight
+	failUntil map[string]time.Time
+	baseCtx   context.Context
+	now       func() time.Time
 }
 
 var unavailable = errors.New("cloud delivery unavailable")
@@ -81,7 +94,7 @@ func New(c Config) (*Resolver, error) {
 	if e != nil {
 		return nil, e
 	}
-	r := &Resolver{cfg: c, token: t, cache: map[string]cached{}, slots: make(chan struct{}, 4), client: &http.Client{Timeout: 8 * time.Second, Transport: &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 4}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	r := &Resolver{cfg: c, token: t, cache: map[string]cached{}, flights: map[string]*inflight{}, failUntil: map[string]time.Time{}, baseCtx: context.Background(), now: time.Now, slots: make(chan struct{}, 8), client: &http.Client{Timeout: 8 * time.Second, Transport: &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 8}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	if json.Unmarshal(b, &r.artifacts) != nil || len(r.artifacts) == 0 || len(r.artifacts) > 2000 {
 		return nil, unavailable
 	}
@@ -105,46 +118,33 @@ func provider(raw, token string) bool {
 	}
 	return true
 }
-func (r *Resolver) Resolve(ctx context.Context, hash string, size int64, fresh bool) (string, error) {
-	a, ok := r.artifacts[hash]
-	if !ok || a.Size != size {
-		return "", unavailable
-	}
-	r.mu.Lock()
-	c, ok := r.cache[hash]
-	if fresh {
-		delete(r.cache, hash)
-	}
-	r.mu.Unlock()
-	if ok && !fresh && time.Now().Before(c.until) {
-		return c.url, nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+func (r *Resolver) fetchOnce(ctx context.Context, a Artifact, size int64) (string, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	select {
 	case r.slots <- struct{}{}:
 		defer func() { <-r.slots }()
 	case <-ctx.Done():
-		return "", unavailable
+		return "", true, unavailable
 	}
 	b, _ := json.Marshal(map[string]any{"path": a.Path, "password": ""})
 	req, e := http.NewRequestWithContext(ctx, "POST", r.cfg.Endpoint+"/api/fs/get", bytes.NewReader(b))
 	if e != nil {
-		return "", unavailable
+		return "", true, unavailable
 	}
 	req.Header.Set("Authorization", r.token)
 	req.Header.Set("Content-Type", "application/json")
 	resp, e := r.client.Do(req)
 	if e != nil {
-		return "", unavailable
+		return "", true, unavailable
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return "", unavailable
+		return "", resp.StatusCode >= 500, unavailable
 	}
 	raw, e := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
 	if e != nil || len(raw) > 1<<20 {
-		return "", unavailable
+		return "", true, unavailable
 	}
 	var v struct {
 		Code int `json:"code"`
@@ -156,26 +156,97 @@ func (r *Resolver) Resolve(ctx context.Context, hash string, size int64, fresh b
 		} `json:"data"`
 	}
 	if json.Unmarshal(raw, &v) != nil || v.Code != 200 || v.Data.IsDir || v.Data.Size != size || v.Data.Name != path.Base(a.Path) || !provider(v.Data.URL, r.token) {
-		return "", unavailable
+		return "", false, unavailable
 	}
-	r.mu.Lock()
-	r.cache[hash] = cached{v.Data.URL, time.Now().Add(2 * time.Minute)}
-	r.mu.Unlock()
-	return v.Data.URL, nil
+	return v.Data.URL, false, nil
 }
 
-// Old clients retain their existing byte/Baidu behavior, even when Tianyi is enabled.
+func (r *Resolver) Resolve(ctx context.Context, hash string, size int64, fresh bool) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	r.mu.Lock()
+	a, ok := r.artifacts[hash]
+	if !ok || a.Size != size {
+		r.mu.Unlock()
+		return "", unavailable
+	}
+	now := r.now()
+	if c, ok := r.cache[hash]; ok && now.Before(c.until) && (!fresh || now.Before(c.resolvedAt.Add(5*time.Second))) {
+		r.mu.Unlock()
+		return c.url, nil
+	}
+	call := r.flights[hash]
+	if call == nil {
+		if now.Before(r.failUntil[hash]) {
+			r.mu.Unlock()
+			return "", unavailable
+		}
+		call = &inflight{done: make(chan struct{})}
+		r.flights[hash] = call
+		go r.runFlight(hash, a, size, call)
+	}
+	r.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-call.done:
+		return call.url, call.err
+	}
+}
+func (r *Resolver) runFlight(hash string, a Artifact, size int64, call *inflight) {
+	ctx, cancel := context.WithTimeout(r.baseCtx, 10*time.Second)
+	defer cancel()
+	link, retryable, err := r.fetchOnce(ctx, a, size)
+	if err != nil && retryable && ctx.Err() == nil {
+		link, _, err = r.fetchOnce(ctx, a, size)
+	}
+	if err != nil {
+		reason := "upstream"
+		if ctx.Err() != nil {
+			reason = "timeout"
+		}
+		log.Printf("cloud-link-failed provider=openlist hash_prefix=%s reason=%s", hash[:12], reason)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := r.now()
+	if err == nil {
+		r.cache[hash] = cached{link, now.Add(60 * time.Second), now}
+		delete(r.failUntil, hash)
+	} else {
+		r.failUntil[hash] = now.Add(3 * time.Second)
+	}
+	call.url, call.err = link, err
+	delete(r.flights, hash)
+	close(call.done)
+}
+func (r *Resolver) RetryAfter(hash string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if until, ok := r.failUntil[hash]; ok {
+		return max(1, int(math.Ceil(until.Sub(r.now()).Seconds())))
+	}
+	return 3
+}
+
+// An enabled cloud resolver owns GET responses, including negotiation failures.
 func (r *Resolver) Redirect(w http.ResponseWriter, req *http.Request, hash string, size int64) bool {
+	if r == nil || req.Method != "GET" {
+		return false
+	}
 	w.Header().Add("Vary", CapabilityHeader)
-	if r == nil || req.Method != "GET" || req.Header.Get(CapabilityHeader) != Capability {
-		return false
-	}
-	link, e := r.Resolve(req.Context(), hash, size, req.Header.Get("X-DNF90-Refresh-Link") == "1")
-	if e != nil {
-		return false
-	}
+	w.Header().Add("Vary", "X-DNF90-Refresh-Link")
 	w.Header().Set("Cache-Control", "private, no-store")
-	w.Header().Set("Location", link)
-	w.WriteHeader(http.StatusTemporaryRedirect)
+	if req.Header.Get(CapabilityHeader) == Capability {
+		link, err := r.Resolve(req.Context(), hash, size, req.Header.Get("X-DNF90-Refresh-Link") == "1")
+		if err == nil {
+			w.Header().Set("Location", link)
+			w.WriteHeader(http.StatusTemporaryRedirect)
+			return true
+		}
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(r.RetryAfter(hash)))
+	http.Error(w, "cloud delivery unavailable", http.StatusServiceUnavailable)
 	return true
 }

@@ -58,9 +58,11 @@ def validate_anticheat(policy):
 
 def build(connection, client, certificate, public_key):
     allowed = {'ApiUrl', 'SettingsUrl', 'GameHost', 'BootstrapPort', 'ChannelServerId',
-               'PreviousChannelServerId', 'ChannelHistory', 'MinimumLauncherVersion', 'DefaultClientDirectory', 'AntiCheat'}
+               'PreviousChannelServerId', 'ChannelHistory', 'MinimumLauncherVersion', 'DefaultClientDirectory', 'AntiCheat', 'DownloadTransportPolicy'}
     if set(connection) - allowed:
         raise ValueError('Unknown connection fields; use launcher/server.example.json')
+    if connection.get('DownloadTransportPolicy') not in (None, '', 'direct-or-cloud', 'cloud-only'):
+        raise ValueError('Invalid download transport policy')
     validate_anticheat(connection.get('AntiCheat'))
     api = urlsplit(connection['ApiUrl'])
     if api.scheme != 'https' or not api.hostname or api.username or api.path or api.query or api.fragment:

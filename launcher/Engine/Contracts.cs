@@ -81,6 +81,8 @@ public static class Trust
         if (b.Profile.ApiUrl.TrimEnd('/') != root.ApiUrl.TrimEnd('/') || b.Profile.UpdatePublicKey != root.UpdatePublicKey ||
             !Hash(b.Profile.CertificateSha256) || !Hash(b.Profile.ExeSha256) || !Hash(b.Profile.PvfSha256)) throw new InvalidDataException("账号入口或信任根发生不允许的变化。");
         _ = GameContract.Arguments("de509f65000000000000000000000000", b.Profile.GameHost, b.Profile.BootstrapPort);
+        root.ValidateDownloadTransportPolicy();
+        b.Profile.ValidateDownloadTransportPolicy();
         ChannelProbe.ValidateConfiguration(b.Profile);
         b.Profile.AntiCheat?.Validate();
         if (!string.IsNullOrEmpty(b.Profile.MinimumLauncherVersion) &&

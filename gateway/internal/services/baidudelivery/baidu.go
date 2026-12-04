@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -32,8 +34,14 @@ type Artifact struct {
 }
 type credentials struct{ AccessToken, RefreshToken string }
 type cached struct {
-	URL   string
-	Until time.Time
+	URL        string
+	Until      time.Time
+	ResolvedAt time.Time
+}
+type inflight struct {
+	done chan struct{}
+	url  string
+	err  error
 }
 type Resolver struct {
 	mu          sync.Mutex
@@ -43,7 +51,12 @@ type Resolver struct {
 	cache       map[string]cached
 	client      *http.Client
 	now         func() time.Time
-	retryAfter  time.Time
+	refreshMu   sync.Mutex
+	credGen     uint64
+	flights     map[string]*inflight
+	failUntil   map[string]time.Time
+	baseCtx     context.Context
+	slots       chan struct{}
 }
 
 var hashPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
@@ -62,7 +75,7 @@ func readPrivate(name string, value any) error {
 }
 
 func New(cfg Config) (*Resolver, error) {
-	r := &Resolver{cfg: cfg, artifacts: map[string]Artifact{}, cache: map[string]cached{}, now: time.Now,
+	r := &Resolver{cfg: cfg, artifacts: map[string]Artifact{}, cache: map[string]cached{}, now: time.Now, flights: map[string]*inflight{}, failUntil: map[string]time.Time{}, baseCtx: context.Background(), slots: make(chan struct{}, 8),
 		client: &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 4}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	if readPrivate(cfg.CredentialsFile, &r.credentials) != nil || r.credentials.AccessToken == "" || r.credentials.RefreshToken == "" || readPrivate(cfg.ArtifactsFile, &r.artifacts) != nil || len(r.artifacts) == 0 || len(r.artifacts) > 2000 {
 		return nil, unavailable
@@ -108,34 +121,88 @@ func decode(resp *http.Response, value any) error {
 	return nil
 }
 
-// Resolve is called only after the caller has checked the published artifact.
-// Serializing OAuth renewal also prevents a burst of requests from rotating a
-// refresh token multiple times. Provider failures briefly fall back to bytes.
+// Cache access never holds a lock across provider I/O or credential persistence.
 func (r *Resolver) Resolve(ctx context.Context, hash string, size int64, fresh bool) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	a, ok := r.artifacts[hash]
 	if !ok || a.Size != size {
+		r.mu.Unlock()
 		return "", unavailable
 	}
-	if c, ok := r.cache[hash]; ok && !fresh && r.now().Before(c.Until) {
+	now := r.now()
+	if c, ok := r.cache[hash]; ok && now.Before(c.Until) && (!fresh || now.Before(c.ResolvedAt.Add(5*time.Second))) {
+		r.mu.Unlock()
 		return c.URL, nil
 	}
-	if r.now().Before(r.retryAfter) {
-		return "", unavailable
+	call := r.flights[hash]
+	if call == nil {
+		if now.Before(r.failUntil[hash]) {
+			r.mu.Unlock()
+			return "", unavailable
+		}
+		call = &inflight{done: make(chan struct{})}
+		r.flights[hash] = call
+		go r.runFlight(hash, a, call)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	r.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-call.done:
+		return call.url, call.err
+	}
+}
+func (r *Resolver) runFlight(hash string, a Artifact, call *inflight) {
+	ctx, cancel := context.WithTimeout(r.baseCtx, 25*time.Second)
 	defer cancel()
-	link, err := r.resolve(ctx, a)
-	if err != nil {
-		r.retryAfter = r.now().Add(30 * time.Second)
-		return "", unavailable
+	var link string
+	var err error
+	select {
+	case r.slots <- struct{}{}:
+		link, err = r.resolve(ctx, a)
+		<-r.slots
+	case <-ctx.Done():
+		err = unavailable
 	}
-	r.cache[hash] = cached{link, r.now().Add(10 * time.Minute)}
-	return link, nil
+	if err != nil {
+		reason := "upstream"
+		if ctx.Err() != nil {
+			reason = "timeout"
+		}
+		log.Printf("cloud-link-failed provider=baidu hash_prefix=%s reason=%s", hash[:12], reason)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := r.now()
+	if err == nil {
+		r.cache[hash] = cached{link, now.Add(10 * time.Minute), now}
+		delete(r.failUntil, hash)
+	} else {
+		r.failUntil[hash] = now.Add(3 * time.Second)
+	}
+	call.url, call.err = link, err
+	delete(r.flights, hash)
+	close(call.done)
+}
+func (r *Resolver) RetryAfter(hash string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if until, ok := r.failUntil[hash]; ok {
+		return max(1, int(math.Ceil(until.Sub(r.now()).Seconds())))
+	}
+	return 3
+}
+func (r *Resolver) credentialSnapshot() (credentials, uint64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.credentials, r.credGen
 }
 
 func (r *Resolver) resolve(ctx context.Context, a Artifact) (string, error) {
+	creds, generation := r.credentialSnapshot()
 	var data struct {
 		Errno     int `json:"errno"`
 		ErrorCode int `json:"error_code"`
@@ -148,7 +215,7 @@ func (r *Resolver) resolve(ctx context.Context, a Artifact) (string, error) {
 	}
 	for attempt := 0; attempt < 2; attempt++ {
 		data.Errno, data.ErrorCode, data.List = 0, 0, nil
-		q := url.Values{"method": {"filemetas"}, "fsids": {"[" + strconv.FormatInt(a.FSID, 10) + "]"}, "dlink": {"1"}, "access_token": {r.credentials.AccessToken}}
+		q := url.Values{"method": {"filemetas"}, "fsids": {"[" + strconv.FormatInt(a.FSID, 10) + "]"}, "dlink": {"1"}, "access_token": {creds.AccessToken}}
 		resp, err := r.request(ctx, "GET", "https://pan.baidu.com/rest/2.0/xpan/multimedia?"+q.Encode())
 		if err != nil || decode(resp, &data) != nil {
 			return "", unavailable
@@ -160,9 +227,10 @@ func (r *Resolver) resolve(ctx context.Context, a Artifact) (string, error) {
 		if code == 0 {
 			break
 		}
-		if attempt != 0 || (code != 110 && code != 111) || r.refresh(ctx) != nil {
+		if attempt != 0 || (code != 110 && code != 111) || r.refresh(ctx, generation) != nil {
 			return "", unavailable
 		}
+		creds, generation = r.credentialSnapshot()
 	}
 	if len(data.List) != 1 {
 		return "", unavailable
@@ -173,7 +241,7 @@ func (r *Resolver) resolve(ctx context.Context, a Artifact) (string, error) {
 	}
 	u, _ := url.Parse(f.Dlink)
 	q := u.Query()
-	q.Set("access_token", r.credentials.AccessToken)
+	q.Set("access_token", creds.AccessToken)
 	u.RawQuery = q.Encode()
 	resp, err := r.request(ctx, "HEAD", u.String())
 	if err != nil {
@@ -181,7 +249,7 @@ func (r *Resolver) resolve(ctx context.Context, a Artifact) (string, error) {
 	}
 	defer resp.Body.Close()
 	link := resp.Header.Get("Location")
-	if (resp.StatusCode != 301 && resp.StatusCode != 302 && resp.StatusCode != 303 && resp.StatusCode != 307 && resp.StatusCode != 308) || !provider(link) || strings.Contains(link, r.credentials.AccessToken) || strings.Contains(link, r.credentials.RefreshToken) {
+	if (resp.StatusCode != 301 && resp.StatusCode != 302 && resp.StatusCode != 303 && resp.StatusCode != 307 && resp.StatusCode != 308) || !provider(link) || strings.Contains(link, creds.AccessToken) || strings.Contains(link, creds.RefreshToken) {
 		return "", unavailable
 	}
 	u, _ = url.Parse(link)
@@ -193,8 +261,17 @@ func (r *Resolver) resolve(ctx context.Context, a Artifact) (string, error) {
 	return link, nil
 }
 
-func (r *Resolver) refresh(ctx context.Context) error {
-	q := url.Values{"refresh_ui": {r.credentials.RefreshToken}, "server_use": {"true"}, "driver_txt": {"baiduyun_go"}}
+func (r *Resolver) refresh(ctx context.Context, failedGeneration uint64) error {
+	r.refreshMu.Lock()
+	defer r.refreshMu.Unlock()
+	creds, generation := r.credentialSnapshot()
+	if generation > failedGeneration {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return unavailable
+	}
+	q := url.Values{"refresh_ui": {creds.RefreshToken}, "server_use": {"true"}, "driver_txt": {"baiduyun_go"}}
 	resp, err := r.request(ctx, "GET", "https://api.oplist.org/baiduyun/renewapi?"+q.Encode())
 	if err != nil {
 		return unavailable
@@ -224,23 +301,30 @@ func (r *Resolver) refresh(ctx context.Context) error {
 	if err = os.Rename(name, r.cfg.CredentialsFile); err != nil {
 		return unavailable
 	}
+	r.mu.Lock()
 	r.credentials = next
+	r.credGen++
+	r.mu.Unlock()
 	return nil
 }
 
-// A missing/unknown capability ALWAYS retains the legacy byte response.
+// A configured provider never falls through to origin bytes.
 func (r *Resolver) Redirect(w http.ResponseWriter, req *http.Request, hash string, size int64) bool {
+	if r == nil || req.Method != "GET" {
+		return false
+	}
 	w.Header().Add("Vary", CapabilityHeader)
 	w.Header().Add("Vary", "X-DNF90-Refresh-Link")
-	if r == nil || req.Method != "GET" || req.Header.Get(CapabilityHeader) != Capability {
-		return false
-	}
-	link, err := r.Resolve(req.Context(), hash, size, req.Header.Get("X-DNF90-Refresh-Link") == "1")
-	if err != nil {
-		return false
-	}
 	w.Header().Set("Cache-Control", "private, no-store")
-	w.Header().Set("Location", link)
-	w.WriteHeader(http.StatusTemporaryRedirect)
+	if req.Header.Get(CapabilityHeader) == Capability {
+		link, err := r.Resolve(req.Context(), hash, size, req.Header.Get("X-DNF90-Refresh-Link") == "1")
+		if err == nil {
+			w.Header().Set("Location", link)
+			w.WriteHeader(http.StatusTemporaryRedirect)
+			return true
+		}
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(r.RetryAfter(hash)))
+	http.Error(w, "cloud delivery unavailable", http.StatusServiceUnavailable)
 	return true
 }

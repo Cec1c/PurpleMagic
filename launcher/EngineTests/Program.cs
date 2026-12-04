@@ -55,6 +55,8 @@ if (args.Length == 2 && args[0] == "--doctor-check") {
 if (args.Length == 1 && args[0] == "--diagnostic-process-child") { DiagnosticChecks.ProcessChild(); return; }
 if (args.Length == 1 && args[0] == "--socket-fixture-child") { await DiagnosticsChecks.SocketFixtureChild(); return; }
 
+if (args is ["--directlink-check", var directRoot]) { Directory.CreateDirectory(directRoot); var count = 0; await DirectLinkChecks.Run(directRoot, (ok, label) => { if (!ok) throw new Exception(label); count++; Console.WriteLine("PASS " + label); }); Console.WriteLine($"{count} directlink checks passed"); return; }
+
 var passed = 0;
 void Check(bool condition, string name) { if (!condition) throw new Exception(name); passed++; Console.WriteLine("PASS " + name); }
 void Reject(Action action, string name) { try { action(); } catch (Exception error) when (error is InvalidDataException or CryptographicException or IOException) { Check(true, name); return; } throw new Exception("Accepted: " + name); }
@@ -85,6 +87,7 @@ try
         return JsonSerializer.SerializeToUtf8Bytes(new SignedEnvelope(Convert.ToBase64String(payload), Convert.ToBase64String(key.SignData(payload, HashAlgorithmName.SHA256, padding ?? RSASignaturePadding.Pss))), CoreJson.Default.SignedEnvelope);
     }
     var envelope = Sign(bootstrap);
+    Reject(() => Trust.Verify(Sign(bootstrap with { Profile = root with { DownloadTransportPolicy = "unknown" } }), root), "signed unknown download policy rejected");
     using(var disabledBindingEngine = new LauncherEngine(root,Path.Combine(temp,"binding-build-default"))) {
         Check(!disabledBindingEngine.State.QQBindingEnabled,"open-source build hides binding by default");
         await RejectAsync(()=>disabledBindingEngine.AccountSecurity("binding-code",new("player","fixture-password","")),"disabled build cannot request a binding code");

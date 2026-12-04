@@ -36,6 +36,8 @@ func TestResolveCacheRefreshAndBoundary(t *testing.T) {
 	r := fixture(t)
 	calls, heads, refresh := 0, 0, 0
 	expired := false
+	clock := time.Now()
+	r.now = func() time.Time { return clock }
 	r.client.Transport = transport(func(q *http.Request) (*http.Response, error) {
 		if q.Header.Get("Authorization") != "" || q.Header.Get("Cookie") != "" || q.Header.Get("User-Agent") != "pan.baidu.com" {
 			t.Fatal("unsafe headers")
@@ -75,6 +77,7 @@ func TestResolveCacheRefreshAndBoundary(t *testing.T) {
 	if calls != 1 || heads != 1 {
 		t.Fatal("cache miss")
 	}
+	clock = clock.Add(6 * time.Second)
 	expired = true
 	if _, e := r.Resolve(context.Background(), hash, 123, true); e != nil {
 		t.Fatal(e)
@@ -132,19 +135,19 @@ func TestUnsafeProviderAndMetadataFailClosed(t *testing.T) {
 		}
 	}
 }
-func TestCapabilityAndProviderFailureFallback(t *testing.T) {
+func TestCapabilityAndProviderFailureNeverFallback(t *testing.T) {
 	r := fixture(t)
 	hash := strings.Repeat("a", 64)
-	r.cache[hash] = cached{"https://cdn.baidupcs.com/file?opaque=x", time.Now().Add(time.Hour)}
+	r.cache[hash] = cached{URL: "https://cdn.baidupcs.com/file?opaque=x", Until: time.Now().Add(time.Hour)}
 	for _, mode := range []string{"", "unknown", "baidu-v1"} {
 		req := httptest.NewRequest("GET", "https://gateway.test/blobs/"+hash, nil)
 		req.Header.Set(CapabilityHeader, mode)
 		w := httptest.NewRecorder()
 		redirected := r.Redirect(w, req, hash, 123)
-		if redirected != (mode == Capability) {
+		if !redirected || (mode != Capability && w.Code != 503) {
 			t.Fatal("legacy capability changed")
 		}
-		if redirected && (w.Code != 307 || w.Header().Get("Cache-Control") != "private, no-store") {
+		if mode == Capability && (w.Code != 307 || w.Header().Get("Cache-Control") != "private, no-store") {
 			t.Fatal("redirect cache unsafe")
 		}
 		if !strings.Contains(strings.Join(w.Header().Values("Vary"), ","), CapabilityHeader) {
@@ -158,7 +161,7 @@ func TestCapabilityAndProviderFailureFallback(t *testing.T) {
 		req := httptest.NewRequest("GET", "https://gateway.test/x", nil)
 		req.Header.Set(CapabilityHeader, Capability)
 		w := httptest.NewRecorder()
-		if r.Redirect(w, req, hash, 123) || w.Body.Len() != 0 {
+		if !r.Redirect(w, req, hash, 123) || w.Code != 503 || w.Header().Get("Retry-After") != "3" || strings.Contains(w.Body.String(), "secret") {
 			t.Fatal("failure did not fall back")
 		}
 	}
