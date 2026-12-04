@@ -42,6 +42,7 @@ internal static class DiagnosticChecks
     }
     internal static async Task Run(string temp, Action<bool, string> check)
     {
+        await DiagnosticWriterChecks.Run(temp, check);
         await CrashDiagnosticsChecks.Run(temp, check);
         var root = Path.Combine(temp, "diagnostics-storage"); var storage = new DiagnosticStorage(root);
         var exports = Path.Combine(temp, "exports"); Directory.CreateDirectory(exports);

@@ -446,18 +446,24 @@ internal sealed class DiagnosticService : IDisposable
     {
         try { clips = storage.List(); } catch (Exception) { error = "diagnostic_list_failed"; }
         var retry = new Dictionary<string, (DiagnosticSave Job, int Failures, long Due)>();
+        static bool Covers(DiagnosticSave saved, DiagnosticSave pending) =>
+            saved.Archive!.Index.LastSequence > pending.Archive!.Index.LastSequence ||
+            saved.Archive.Index.LastSequence == pending.Archive.Index.LastSequence &&
+            string.CompareOrdinal(saved.Archive.Index.EndedUtc, pending.Archive.Index.EndedUtc) >= 0;
         async Task Write(DiagnosticSave job)
         {
             if (job.Completion is not null) {
-                if (retry.Count > 0 && job.Summary.EndReason == "barrier") job.Completion.TrySetException(new IOException("日志尚未写入，请检查保存位置后重试。"));
+                if (retry.ContainsKey(job.Summary.SessionId) && job.Summary.EndReason == "barrier") job.Completion.TrySetException(new IOException("日志尚未写入，请检查保存位置后重试。"));
                 else job.Completion.TrySetResult();
                 return;
             }
             var id = job.Summary.SessionId;
             var previous = retry.GetValueOrDefault(id);
-            if (previous.Job is not null && previous.Due > Environment.TickCount64) {
-                if (job.Archive!.Index.LastSequence >= previous.Job.Archive!.Index.LastSequence) retry[id] = (job, previous.Failures, previous.Due);
-                return;
+            if (previous.Job is not null) {
+                // Mailbox finals can overtake ordinary snapshots, even past the retry deadline.
+                if (Covers(previous.Job, job)) job = previous.Job;
+                retry[id] = (job, previous.Failures, previous.Due);
+                if (previous.Due > Environment.TickCount64) return;
             }
             try {
                 if (previous.Failures > 0 && job.Archive is { } archive) {
@@ -465,10 +471,12 @@ internal sealed class DiagnosticService : IDisposable
                     var index = archive.Index with { Summary = archive.Index.Summary with { Integrity = integrity } };
                     job = job with { Summary = index.Summary, Archive = archive with { Index = index } };
                 }
-                save(job); retry.Remove(id); writeFailed = retry.Count > 0;
+                save(job);
+                if (retry.TryGetValue(id, out var pending) && Covers(job, pending.Job)) retry.Remove(id);
+                writeFailed = retry.Count > 0;
                 clips = storage.List();
                 if (!writeFailed && error is "diagnostic_write_failed" or "writer_queue_full") error = "";
-            } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+            } catch (Exception e) when (e is IOException or InvalidDataException or JsonException or UnauthorizedAccessException) {
                 Interlocked.Increment(ref diskWriteFailures); writeFailed = true; error = "diagnostic_write_failed";
                 var failures = previous.Failures + 1;
                 if (retry.ContainsKey(id) || retry.Count < 5) retry[id] = (job, failures, Environment.TickCount64 + (failures == 1 ? 1000 : failures == 2 ? 5000 : 30000));

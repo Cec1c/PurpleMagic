@@ -168,7 +168,7 @@ internal sealed class DiagnosticStorage
         foreach (var file in Directory.EnumerateFiles(root, "*.zip")) {
             var id = Path.GetFileNameWithoutExtension(file); if (!Guid.TryParseExact(id, "N", out _)) continue;
             try { if (ReadIndex(id) is { } index) indexes.Add(index); }
-            catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { }
+            catch (Exception e) when (e is IOException or InvalidDataException or JsonException or UnauthorizedAccessException) { }
         }
         return indexes.OrderByDescending(x => x.StartedUtc).ThenByDescending(x => x.Summary.SessionId).ToArray();
     }
