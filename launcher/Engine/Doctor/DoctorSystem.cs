@@ -16,7 +16,7 @@ internal sealed record DoctorFirewallRule(string Name,string Action,string Direc
     internal string Fingerprint => Trust.Digest(JsonSerializer.SerializeToUtf8Bytes(this,DoctorJson.Default.DoctorFirewallRule));
 }
 internal sealed record DoctorFirewallState(bool PolicyBlocked,DoctorFirewallRule[] Rules);
-internal sealed record DoctorSystemRequest(string ExePath);
+internal sealed record DoctorSystemRequest(string ExePath,string Operation="",DoctorFirewallRule? Rule=null);
 
 
 internal static class DoctorSystem
@@ -47,6 +47,27 @@ $rows=@();foreach($r in $p.Rules){if($r.ApplicationName -ieq $q.exePath -or ($r.
  if($rows.Count -gt 512){throw 'rule_count_limit'}
 }}
 @{policyBlocked=($p.LocalPolicyModifyState -ne 0);rules=@($rows)}|ConvertTo-Json -Compress -Depth 6
+""";
+
+    internal static readonly string FirewallMutation = FirewallScript.Replace("@{policyBlocked=($p.LocalPolicyModifyState -ne 0);rules=@($rows)}|ConvertTo-Json -Compress -Depth 6", "") + """
+$expected=$q.rule
+if($q.operation -eq 'remove') {
+ $found=@($rows|Where-Object {$_.name -ceq $expected.name})
+ if($found.Count -ne 1){throw 'rule_identity_changed'}
+ foreach($property in $expected.PSObject.Properties){if([string]$found[0][$property.Name] -cne [string]$property.Value){throw 'rule_fingerprint_drift'}}
+ $p.Rules.Remove($expected.name);'{}'
+} elseif($q.operation -eq 'create') {
+ if($p.LocalPolicyModifyState -ne 0 -or @($rows|Where-Object {$_.source -eq 'gpo' -or ($_.enabled -and $_.action -eq 'block')}).Count -gt 0){throw 'blocking_policy'}
+ if(@($p.Rules|Where-Object {$_.Name -ceq $expected.name}).Count -gt 0){throw 'duplicate_rule_id'}
+ $r=New-Object -ComObject HNetCfg.FwRule
+ $r.Name=$expected.name;$r.ApplicationName=$expected.applicationName;$r.Grouping=$expected.grouping;$r.Description=$expected.description
+ $r.Protocol=[int]$expected.protocol;$r.Direction=if($expected.direction -eq 'in'){1}else{2};$r.Action=1;$r.Enabled=$true
+ $r.Profiles=[int]$expected.profiles;$r.LocalAddresses=$expected.localAddresses;$r.RemoteAddresses=$expected.remoteAddresses
+ $r.LocalPorts=$expected.localPorts;$r.RemotePorts=$expected.remotePorts;$r.InterfaceTypes=$expected.interfaceTypes;$r.EdgeTraversal=$false
+ $p.Rules.Add($r)
+ # Re-read is returned by a separate fixed read script in the C# caller.
+ $expected|ConvertTo-Json -Depth 6 -Compress
+} else {throw 'unknown_action'}
 """;
     internal static async Task<SecurityFacts> Security(string directory,CancellationToken token) => JsonSerializer.Deserialize(
         await Run(SecurityScript,new(Path.Combine(directory,"DNF.exe")),token),DoctorJson.Default.SecurityFacts)??throw new InvalidDataException();

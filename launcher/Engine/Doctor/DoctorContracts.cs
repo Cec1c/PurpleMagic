@@ -28,10 +28,13 @@ internal static class DoctorText
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(DoctorReport))]
 [JsonSerializable(typeof(DoctorFixRequest))]
+[JsonSerializable(typeof(DoctorFixReceipt))]
 [JsonSerializable(typeof(SecurityFacts))]
 [JsonSerializable(typeof(DoctorFirewallRule))]
 [JsonSerializable(typeof(DoctorFirewallState))]
 [JsonSerializable(typeof(DoctorSystemRequest))]
 [JsonSerializable(typeof(DoctorUdpGrant))]
 [JsonSerializable(typeof(DoctorUdpRequest))]
+[JsonSerializable(typeof(DoctorFirewallPlan))]
+[JsonSerializable(typeof(DoctorFirewallReceipt))]
 internal partial class DoctorJson : JsonSerializerContext { }
