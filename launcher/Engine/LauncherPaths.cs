@@ -11,7 +11,7 @@ public sealed record LauncherPaths(string LauncherRoot, string InstallRoot, stri
 {
     public const string DataDirectoryName = ".purplemagic";
     public const string BundleMarker = "DNF90-Flutter-bundle-v1";
-    public const string LegacyWarning = "当前由旧版单文件入口启动，运行文件仍在旧缓存目录；请下载新版 PurpleMagic.exe 替换外层文件，即可将运行文件与设置统一保存到客户端所在目录。";
+    public const string LegacyWarning = "当前已是最新版登录器，可直接正常游玩。外层启动文件仍为旧版单文件入口；如需将设置与缓存整理到客户端目录，可按需从官网下载新版 PurpleMagic.exe 替换外层文件（非必须）。";
 
     public static LauncherPaths ResolveFromAppDirectory(string appDirectory, string flavor = "standard")
     {

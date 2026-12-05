@@ -21,8 +21,11 @@ internal static class PathAndFilesCheck
             if(permission.IsInvalid)throw new IOException();
         }
         catch (Exception) { return DoctorText.Card(id,title,"error","客户端目录无法写入或核心文件只读，请移至可写目录后重新选择。"); }
-        var warning=(ClientDirectoryDiscovery.Warnings(resolution.Path)+" "+c.Paths.Warnings).Trim();
-        return DoctorText.Card(id,title,warning.Length>0?"warning":"passed",warning.Length>0?warning:"目录结构及写入权限正常。");
+        var clientWarning=ClientDirectoryDiscovery.Warnings(resolution.Path);
+        var warning=(clientWarning+" "+c.Paths.Warnings).Trim();
+        var status=clientWarning.Length>0 || RootLocationGuard.IsOneDrive(c.Paths.LauncherRoot) ? "warning" :
+            c.Paths.IsLegacyAppDataInstall ? "info" : warning.Length>0 ? "warning" : "passed";
+        return DoctorText.Card(id,title,status,warning.Length>0?warning:"目录结构及写入权限正常。");
     }
     internal static DoctorCard Files(DoctorContext c,CancellationToken token)
     {

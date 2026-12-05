@@ -32,7 +32,7 @@ public static class SafeFiles
             catch (DirectoryNotFoundException) { }
         }
     }
-    public static void Atomic(string path, byte[] data, bool flushToDisk = true)
+    public static void Atomic(string path, byte[] data, bool flushToDisk = true, bool overwrite = true)
     {
         NoLinks(path); Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -43,7 +43,7 @@ public static class SafeFiles
                 stream.Write(data);
                 if (flushToDisk) stream.Flush(true);
             }
-            File.Move(temporary, path, true);
+            File.Move(temporary, path, overwrite);
         }
         finally { File.Delete(temporary); }
     }

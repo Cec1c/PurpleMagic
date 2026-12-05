@@ -50,6 +50,8 @@ internal static class DoctorTests
         check(RecentFailureCheck.Check(ctx).Message.Contains("磁盘空间不足"), "doctor reads failure log only from derived data root");
         var before = Directory.GetFiles(client, "*", SearchOption.AllDirectories);
         check(PathAndFilesCheck.PathCheck(ctx).Status=="passed", "doctor01 directory ACL check succeeds without writes");
+        var legacyCard=PathAndFilesCheck.PathCheck(ctx with { LocalPaths=ctx.Paths with { IsLegacyAppDataInstall=true } });
+        check(legacyCard.Status=="info" && legacyCard.Message.Contains("非必须") && legacyCard.Message.Contains("可直接正常游玩"), "doctor01 legacy entry is optional information, not a fault");
         check(before.SequenceEqual(Directory.GetFiles(client,"*",SearchOption.AllDirectories)), "doctor01 no write probe files created");
         check(PathAndFilesCheck.PathCheck(ctx with {ClientDirectory=""}).Status=="error", "doctor01 empty directory error");
         check(PathAndFilesCheck.Files(ctx, default).Status=="warning", "doctor02 quick size scan never claims fresh SHA verification");

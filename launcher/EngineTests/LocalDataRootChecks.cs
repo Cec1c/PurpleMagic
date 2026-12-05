@@ -22,7 +22,7 @@ internal static class LocalDataRootChecks
         File.WriteAllText(Path.Combine(old, ".portable.json"), "{}");
         File.WriteAllText(Path.Combine(old, "launcher.id"), BundleInstaller.Marker + "\r\n");
         var legacy = LauncherPaths.ResolveFromAppDirectory(Path.Combine(old, "app"));
-        check(legacy.IsLegacyAppDataInstall && legacy.DataRoot == Path.Combine(old, ".purplemagic") && legacy.Warnings.Contains("替换外层"), "legacy transition stays isolated and explains outer shell replacement");
+        check(legacy.IsLegacyAppDataInstall && legacy.DataRoot == Path.Combine(old, ".purplemagic") && legacy.Warnings.Contains("可直接正常游玩") && legacy.Warnings.Contains("非必须"), "legacy transition stays isolated and explains optional outer shell replacement");
         LegacySlotChecks.Run(check);
         var dev = LauncherPaths.ResolveFromAppDirectory(Path.Combine(root, "development"));
         check(dev.DataRoot == Path.Combine(root, "development", ".purplemagic") && dev.PortableCacheRoot is null, "development state is local");

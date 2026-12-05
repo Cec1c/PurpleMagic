@@ -27,6 +27,7 @@ public sealed record State(string Phase, string Message, double Progress, long D
     public bool AntiCheatEnabled { get; init; }
     public bool QQBindingEnabled { get; init; }
     public bool RequireQQBinding { get; init; }
+    public bool LegacySingleFileEntry { get; init; }
     public DiagnosticStatus? Diagnostics { get; init; }
     public DoctorReport? Doctor { get; init; }
 }

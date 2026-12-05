@@ -198,6 +198,7 @@ class LauncherController extends ChangeNotifier {
   String launcherVersion = '';
   String clientVersion = '';
   bool antiCheatEnabled = false;
+  bool legacySingleFileEntry = false;
   static const antiCheatDisclosureVersion = 1;
   int antiCheatConsentVersion = 0;
   bool get needsAntiCheatConsent =>
@@ -325,6 +326,7 @@ class LauncherController extends ChangeNotifier {
     launcherVersion = state['launcherVersion'] as String? ?? '';
     clientVersion = state['clientVersion'] as String? ?? '';
     antiCheatEnabled = state['antiCheatEnabled'] == true;
+    legacySingleFileEntry = state['legacySingleFileEntry'] == true;
     news = (state['news'] as List? ?? []).cast<Map<String, dynamic>>();
     final prefs = state['preferences'] as Map<String, dynamic>? ?? {};
     antiCheatConsentVersion = prefs['antiCheatConsentVersion'] as int? ?? 0;
