@@ -31,7 +31,7 @@ internal static class DoctorText
     internal static DoctorCard Card(string id, string title, string status, string message, params string[] actions) => new(id, title, status, Clean(message), actions);
     internal static DoctorCard Skip(string id, string title, string why = "检查超时或系统服务不可用，已跳过。") => Card(id,title,"skipped",why);
     internal static string Clean(string value) => DiagnosticPrivacy.Text(new string(value.Where(c => !char.IsControl(c) || c == '\n').Take(2000).ToArray()));
-    internal static int Rank(string state) => state switch { "error" => 0, "warning" => 1, "skipped" => 2, _ => 3 };
+    internal static int Rank(string state) => state switch { "error" => 0, "warning" => 1, "skipped" => 2, "info" => 3, _ => 4 };
 }
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(DoctorReport))]

@@ -138,6 +138,50 @@ void main() {
     return model;
   }
 
+  testWidgets('Doctor info is an explanation after skipped and outside passed', (
+    tester,
+  ) async {
+    final core = DoctorCore();
+    final info = <String, dynamic>{
+      'id': '01_path',
+      'title': '运行与客户端路径',
+      'status': 'info',
+      'message': '当前已是最新版登录器，可直接正常游玩。外层启动文件仍为旧版单文件入口；如需将设置与缓存整理到客户端目录，可按需从官网下载新版 PurpleMagic.exe 替换外层文件（非必须）。',
+      'actions': <String>[],
+    };
+    final original = core.report['cards'] as List;
+    core.report['cards'] = [info];
+    final model = await start(tester, core);
+    final infoCard = find.byKey(const Key('doctor-card-01_path'));
+    expect(find.text('说明'), findsOneWidget);
+    expect(find.text('无法检查 · 跳过'), findsNothing);
+    expect(find.descendant(of: infoCard, matching: find.byIcon(Icons.info_outline)), findsOneWidget);
+    expect(tester.widget<Text>(find.text('说明')).style?.color, const Color(0xff9fc5e8));
+    core.report['cards'] = [original[0], info, original[2]];
+    model.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.byKey(const Key('doctor-card-skip'))).dy,
+        lessThan(tester.getTopLeft(infoCard).dy));
+    expect(find.byKey(const Key('doctor-card-green')), findsNothing);
+    expect(find.descendant(of: find.byKey(const Key('doctor-passed')), matching: infoCard), findsNothing);
+    expect(find.descendant(of: infoCard, matching: find.text('无法检查 · 跳过')), findsNothing);
+    await tester.runAsync(() async {
+      final boundary = capture.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      final shot = await boundary.toImage(pixelRatio: 1);
+      final bytes = await shot.toByteData(format: ui.ImageByteFormat.png);
+      final file = File('artifacts/screenshots/doctor-info.png');
+      await file.parent.create(recursive: true);
+      await file.writeAsBytes(bytes!.buffer.asUint8List());
+      shot.dispose();
+    });
+    await tester.ensureVisible(find.byKey(const Key('doctor-passed')));
+    await tester.tap(find.byKey(const Key('doctor-passed')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('doctor-card-green')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('doctor-passed')), matching: infoCard), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Doctor orders error warning skipped and folds passed checks', (
     tester,
   ) async {
