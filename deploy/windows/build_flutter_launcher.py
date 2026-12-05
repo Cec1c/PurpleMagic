@@ -18,7 +18,7 @@ def run(args, cwd=ROOT):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--version", default="1.2.1", help="Expected bundle version")
+    parser.add_argument("--version", default="1.2.2", help="Expected bundle version")
     parser.add_argument("--flutter", type=Path, default=Path(os.environ.get("FLUTTER_SDK", "D:/SDKs/flutter")))
     parser.add_argument("--dotnet", type=Path, default=ROOT / ".cache/dotnet8/dotnet.exe")
     parser.add_argument("--profile-dir", type=Path, default=ROOT / "runtime/launcher-input")
