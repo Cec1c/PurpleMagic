@@ -14,6 +14,22 @@ import 'launcher_account_field.dart';
 export 'launcher_controller.dart';
 
 List<String> launchArguments = const [];
+
+Future<void> exitFailedUpdateHealth({
+  required Future<void> Function() report,
+  required void Function() dispose,
+  required void Function(int) terminate,
+}) async {
+  try {
+    await report();
+  } catch (_) {
+    // The 1.1.0 updater can leave the candidate with a closed stderr pipe.
+  } finally {
+    dispose();
+    terminate(2);
+  }
+}
+
 void main(List<String> args) {
   launchArguments = args;
   runApp(const LauncherPreview());
@@ -140,11 +156,15 @@ class _PreviewHomeState extends State<PreviewHome> {
         })
         .catchError((Object failure) async {
           if (launchArguments.length == 2 && launchArguments.first == '--update-health') {
-            final summary = safeStartupMessage(startupErrorPrefix + failure.toString().replaceFirst('Bad state: ', ''));
-            stderr.writeln(startupErrorPrefix + (summary.isEmpty ? genericStartupError : summary));
-            await stderr.flush();
-            model.dispose();
-            exit(2);
+            await exitFailedUpdateHealth(
+              report: () async {
+                final summary = safeStartupMessage(startupErrorPrefix + failure.toString().replaceFirst('Bad state: ', ''));
+                stderr.writeln(startupErrorPrefix + (summary.isEmpty ? genericStartupError : summary));
+                await stderr.flush();
+              },
+              dispose: model.dispose,
+              terminate: exit,
+            );
           }
           if (mounted) {
             setState(
