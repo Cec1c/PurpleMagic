@@ -50,6 +50,8 @@ internal static class DoctorTests
         check(RecentFailureCheck.Check(ctx).Message.Contains("磁盘空间不足"), "doctor reads failure log only from derived data root");
         var before = Directory.GetFiles(client, "*", SearchOption.AllDirectories);
         check(PathAndFilesCheck.PathCheck(ctx).Status=="passed", "doctor01 directory ACL check succeeds without writes");
+        var legacyCard=PathAndFilesCheck.PathCheck(ctx with { LocalPaths=ctx.Paths with { IsLegacyAppDataInstall=true } });
+        check(legacyCard.Status=="info" && legacyCard.Message.Contains("非必须") && legacyCard.Message.Contains("可直接正常游玩"), "doctor01 legacy entry is optional information, not a fault");
         check(before.SequenceEqual(Directory.GetFiles(client,"*",SearchOption.AllDirectories)), "doctor01 no write probe files created");
         check(PathAndFilesCheck.PathCheck(ctx with {ClientDirectory=""}).Status=="error", "doctor01 empty directory error");
         check(PathAndFilesCheck.Files(ctx, default).Status=="warning", "doctor02 quick size scan never claims fresh SHA verification");
@@ -97,6 +99,13 @@ internal static class DoctorTests
         result=await service.Run([new("01_path","path",_=>Task.FromResult(new DoctorCard("01_path","path","error","",[]))),new("09_channel","channel",_=>Task.FromResult(new DoctorCard("09_channel","channel","error","",[])))],focusedCheck:"09_channel");
         check(result.Cards[0].Id=="09_channel","doctor failed stage is prioritized within its severity group");
         result=await service.Run(ctx); check(result.Cards.Length==12&&result.Cards.Select(c=>c.Id).Distinct().Count()==12, "doctor all twelve production checks complete including unavailable providers");
+
+        var legacyReport=result with {Cards=result.Cards.Select(c=>c.Id==legacyCard.Id?legacyCard:c).ToArray()};
+        var legacyBytes=DoctorBundle.Encode(legacyReport); DoctorBundle.Validate(legacyBytes);
+        using(var encoded=JsonDocument.Parse(legacyBytes))
+            check(encoded.RootElement.GetProperty("cards").EnumerateArray().Single(c=>c.GetProperty("id").GetString()=="01_path").GetProperty("status").GetString()=="info", "doctor full legacy report encodes and validates info without changing its status");
+        check(new[]{"passed","info","skipped","warning","error"}.OrderBy(DoctorText.Rank).SequenceEqual(new[]{"error","warning","skipped","info","passed"}), "doctor severity order separates informational and passed cards");
+        Reject(()=>DoctorBundle.Encode(legacyReport with {Cards=[legacyCard with {Status="unknown"}]}), "doctor export still rejects unsupported statuses");
 
         var validArgs=new[]{"--doctor-fix","PurpleMagic.Doctor."+Guid.NewGuid().ToString("N"),"123","456"};
         check(DoctorElevatedHelper.ValidArguments(validArgs), "doctor helper accepts exact typed argv");
@@ -189,9 +198,14 @@ internal static class DoctorTests
         await RejectAsync(()=>new DoctorFixer().Close(ctx,new("close_processes",true,"unissued"),install),"doctor direct force request without prepared exact targets denied");
 
         await Udp(ctx,check,Reject,RejectAsync);
-        var exported=DiagnosticStorage.ExportDoctorOnly(result,Path.Combine(root,"doctor.zip"));
+        var exported=DiagnosticStorage.ExportDoctorOnly(legacyReport,Path.Combine(root,"doctor.zip"));
         using(var zip=new System.IO.Compression.ZipArchive(File.OpenRead(exported.Path))) {
             check(zip.GetEntry("doctor-report.json") is not null,"doctor export includes bounded typed report");
+            using(var reportStream=zip.GetEntry("doctor-report.json")!.Open()) {
+                using var reportBytes=new MemoryStream();await reportStream.CopyToAsync(reportBytes);DoctorBundle.Validate(reportBytes.ToArray());
+                using var reportJson=JsonDocument.Parse(reportBytes.ToArray());
+                check(reportJson.RootElement.GetProperty("cards").EnumerateArray().Single(c=>c.GetProperty("id").GetString()=="01_path").GetProperty("status").GetString()=="info", "doctor legacy info survives real ZIP export and validation");
+            }
             using var manifest=new StreamReader(zip.GetEntry("manifest.json")!.Open());var text=await manifest.ReadToEndAsync();
             check(text.Contains("incomplete_active")&&text.Contains("game_session_not_collected"),"doctor-only export never fabricates complete gameplay evidence");
         }

@@ -17,12 +17,12 @@ namespace Dnf90.Launcher;
 
 public sealed class LauncherEngine : IDisposable
 {
-    public const string VersionText = "1.2.2";
+    public const string VersionText = "1.2.3";
     public const string ContentCapabilitiesHeader = "X-DNF90-Content-Capabilities";
     public const string ContentCapabilities = "native-plugins-v1";
     private readonly PlayerProfile root;
     private readonly string stateRoot;
-    private readonly string locationWarnings;
+    private readonly bool legacySingleFileEntry;
     private readonly string? previousUpdateFailure;
     private readonly BundleOutcome? previousUpdateOutcome;
     private readonly SemaphoreSlim operation = new(1, 1);
@@ -51,13 +51,17 @@ public sealed class LauncherEngine : IDisposable
     public State State { get => state with { Diagnostics = diagnostics?.Status, Doctor = doctor.Latest }; private set => state = value; }
     private PlayerProfile Profile => bootstrap?.Profile ?? root;
     public LauncherEngine(PlayerProfile trusted, string dataDirectory)
+        : this(trusted, dataDirectory, LauncherPaths.ResolveFromAppDirectory(AppContext.BaseDirectory, LauncherBuild.Flavor)) { }
+
+    internal LauncherEngine(PlayerProfile trusted, string dataDirectory, LauncherPaths paths, Func<string>? legacyAppDataRoot = null)
     {
-        locationWarnings = LauncherPaths.ResolveFromAppDirectory(AppContext.BaseDirectory, LauncherBuild.Flavor).Warnings;
+        legacySingleFileEntry = paths.IsLegacyAppDataInstall;
         root = trusted; stateRoot = dataDirectory; SafeFiles.NoLinks(stateRoot); Directory.CreateDirectory(stateRoot);
         root.ValidateDownloadTransportPolicy();
         root.ValidateCloudDownloadHosts();
         root.AntiCheat?.Validate();
         var file = Path.Combine(stateRoot, "preferences.json");
+        if (!File.Exists(file)) preferences = LegacyPreferencesMigration.Import(paths, file, LauncherBuild.Flavor, legacyAppDataRoot);
         if (File.Exists(file)) preferences = JsonSerializer.Deserialize(File.ReadAllBytes(file), WireJson.Default.Preferences) ?? new();
         if (preferences.Diagnostics is { Enabled: true, HasConsent: false, ConsentVersion: > 0 } legacy) {
             preferences = preferences with { Diagnostics = legacy with { Enabled = false } };
@@ -97,11 +101,10 @@ public sealed class LauncherEngine : IDisposable
     private void Emit(string phase, string message, long current = 0, long total = 0)
     {
         var busy = phase is "checking" or "downloading" or "installing" or "logging-in" or "resetting";
-        if (phase is "ready" or "error" && locationWarnings != "") message += " " + locationWarnings;
         State = new(phase, message, total == 0 ? 0 : Math.Clamp((double)current / total, 0, 1), current, total,
             !busy && phase != "paused" && plan.Length == 0 && clientDirectoryValid && SupportsContent(Profile), plan.Length != 0,
             bootstrap?.Launcher is { } b && b.BuildFlavor == LauncherBuild.Flavor && System.Version.Parse(b.Version) > System.Version.Parse(VersionText),
-            bootstrap?.Content?.SourceId ?? "本服批准源", bootstrap?.Content?.Version ?? "", preferences, bootstrap?.News ?? []) { ClientVersion = clientVersion, QQBindingEnabled = root.EnableQQBinding, RequireQQBinding = Profile.RequireQQBinding, AntiCheatEnabled = LauncherBuild.AntiCheat && Profile.AntiCheat is { Enabled: true } };
+            bootstrap?.Content?.SourceId ?? "本服批准源", bootstrap?.Content?.Version ?? "", preferences, bootstrap?.News ?? []) { ClientVersion = clientVersion, QQBindingEnabled = root.EnableQQBinding, RequireQQBinding = Profile.RequireQQBinding, AntiCheatEnabled = LauncherBuild.AntiCheat && Profile.AntiCheat is { Enabled: true }, LegacySingleFileEntry = legacySingleFileEntry };
         Changed?.Invoke(State);
     }
     private void RefreshClientVersion() => clientVersion = InstalledClientVersion.Read(preferences.ClientDirectory, root, bootstrap);

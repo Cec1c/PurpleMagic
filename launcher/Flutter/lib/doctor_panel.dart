@@ -195,12 +195,14 @@ class _DoctorPanelState extends State<DoctorPanel> {
     final color = switch (status) {
       'error' => const Color(0xffffb4ab),
       'warning' => const Color(0xffe3cfa9),
+      'info' => const Color(0xff9fc5e8),
       'passed' => const Color(0xff9ac9b2),
       _ => const Color(0xffb3aebf),
     };
     final label = switch (status) {
       'error' => '需处理',
       'warning' => '请留意',
+      'info' => '说明',
       'passed' => '已通过',
       _ => '无法检查 · 跳过',
     };
@@ -278,7 +280,8 @@ class _DoctorPanelState extends State<DoctorPanel> {
         'error' => 0,
         'warning' => 1,
         'skipped' => 2,
-        _ => 3,
+        'info' => 3,
+        _ => 4,
       };
       cards.sort((a, b) {
         final order = rank(a['status']).compareTo(rank(b['status']));

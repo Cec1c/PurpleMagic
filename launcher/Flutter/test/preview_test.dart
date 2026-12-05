@@ -88,6 +88,53 @@ void main() {
     expect(tester.takeException(), isNull);
   }
 
+  testWidgets('legacy entry preserves real ready and error status messages', (tester) async {
+    final core = FakeCore();
+    core.state['legacySingleFileEntry'] = true;
+    core.state['message'] = '客户端资源与本服批准版本一致。';
+    await start(tester, controller: LauncherController(client: core));
+    expect(tester.widget<Text>(find.byKey(const Key('main-status-message'))).data,
+        '客户端资源与本服批准版本一致。');
+    expect(find.textContaining('请下载新版 PurpleMagic.exe 替换外层文件'), findsNothing);
+    expect(find.byKey(const Key('legacy-entry-info')), findsNothing);
+    core.state['phase'] = 'error';
+    core.state['canLogin'] = false;
+    core.state['message'] = '旧版单文件入口的客户端校验失败，请重新选择目录。';
+    core.emit();
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(find.byKey(const Key('main-status-message'))).data,
+        core.state['message']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('legacy entry explanation is optional information inside settings', (tester) async {
+    final core = FakeCore();
+    core.state['legacySingleFileEntry'] = true;
+    await start(tester, controller: LauncherController(client: core));
+    await tester.tap(find.byKey(const Key('settings')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('legacy-entry-info')));
+    expect(find.text('更新与安全'), findsOneWidget);
+    expect(find.text('当前已是最新版登录器，可直接正常游玩。外层启动文件仍为旧版单文件入口；如需将设置与缓存整理到客户端目录，可按需从官网下载新版 PurpleMagic.exe 替换外层文件（非必须）。'), findsOneWidget);
+    await screenshot(tester, 'settings-legacy-entry');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final flag in [false, null]) {
+    testWidgets('new entry and old wire protocol hide legacy settings card: $flag', (tester) async {
+      final core = FakeCore();
+      if (flag != null) core.state['legacySingleFileEntry'] = flag;
+      final controller = LauncherController(client: core);
+      await start(tester, controller: controller);
+      expect(controller.legacySingleFileEntry, isFalse);
+      await tester.tap(find.byKey(const Key('settings')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('legacy-entry-info')), findsNothing);
+      expect(find.textContaining('外层启动文件仍为旧版单文件入口'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   testWidgets('protection consent cancels login and agreement starts it', (
     tester,
   ) async {

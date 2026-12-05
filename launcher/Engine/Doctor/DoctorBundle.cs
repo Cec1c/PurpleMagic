@@ -20,7 +20,7 @@ internal static class DoctorBundle
         using var doc = JsonDocument.Parse(bytes); DiagnosticContextPolicy.CheckJson(doc.RootElement);
         var report = JsonSerializer.Deserialize(bytes, DoctorJson.Default.DoctorReport) ?? throw new InvalidDataException();
         if (!Guid.TryParseExact(report.ScanId, "N", out _) || report.Running || report.Cards.Length > 12 || report.Repairs.Length > 12 ||
-            report.Cards.Any(c => c.Status is not ("error" or "warning" or "skipped" or "passed") || c.Message.Length > 500) ||
+            report.Cards.Any(c => c.Status is not ("error" or "warning" or "skipped" or "info" or "passed") || c.Message.Length > 500) ||
             report.Repairs.Any(r => r.ConfirmationId is not null || r.Message.Length > 500)) throw new InvalidDataException("体检报告格式无效。");
     }
 }

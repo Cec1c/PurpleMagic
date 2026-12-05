@@ -461,7 +461,7 @@ def analyze_doctor(archive, entries, manifest):
         if set(report) != {'scanId','startedUtc','completedUtc','running','cards','repairs','summary'} or report['running'] is not False or len(report['cards']) > 12 or len(report['repairs']) > 12:
             raise ValueError('Doctor report shape')
         for card in report['cards']:
-            if set(card) != {'id','title','status','message','actions'} or card['status'] not in {'error','warning','skipped','passed'} or len(card['message']) > 500:
+            if set(card) != {'id','title','status','message','actions'} or card['status'] not in {'error','warning','skipped','info','passed'} or len(card['message']) > 500:
                 raise ValueError('Doctor card shape')
         for repair in report['repairs']:
             if set(repair) != {'action','succeeded','message','utc','confirmationId'} or repair['confirmationId'] is not None or len(repair['message']) > 500:

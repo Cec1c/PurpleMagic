@@ -995,13 +995,11 @@ class _PreviewHomeState extends State<PreviewHome> {
         Tooltip(
           message: model.message,
           child: Text(
-            model.message.contains('旧版单文件入口') &&
-                    !model.message.startsWith('上次登录器更新失败')
-                ? '当前由旧版单文件入口启动，请下载新版 PurpleMagic.exe 替换外层文件。'
-                : model.total > 0 && !model.canLogin
+            model.total > 0 && !model.canLogin
                 ? '${(model.downloaded / 1048576).toStringAsFixed(1)} / ${(model.total / 1048576).toStringAsFixed(1)} MiB · ${model.message}'
                 : model.message,
-            maxLines: model.message.contains('旧版单文件入口') ? 2 : 1,
+            key: const Key('main-status-message'),
+            maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 9, color: muted),
           ),
@@ -1517,6 +1515,21 @@ class _PreviewHomeState extends State<PreviewHome> {
                       '更新与安全',
                       style: TextStyle(color: gold, fontSize: 12),
                     ),
+                    if (model.legacySingleFileEntry) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        key: const Key('legacy-entry-info'),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0x0fffffff),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Text(
+                          '当前已是最新版登录器，可直接正常游玩。外层启动文件仍为旧版单文件入口；如需将设置与缓存整理到客户端目录，可按需从官网下载新版 PurpleMagic.exe 替换外层文件（非必须）。',
+                          style: TextStyle(fontSize: 11, color: muted, height: 1.7),
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 8),
                     const Text(
                       '设置会保存在本机。游戏更新使用本服批准的内容来源；账号密码不会发送到内容源。',

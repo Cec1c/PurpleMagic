@@ -28,7 +28,7 @@ internal static class LegacySlotChecks
                 foreach (var suffix in new[] { "", "\n", "\r\n" }) {
                     File.WriteAllText(identity, BundleInstaller.Marker + suffix);
                     var paths = LauncherPaths.ResolveFromAppDirectory(app, flavor);
-                    check(paths.IsLegacyAppDataInstall && paths.LauncherRoot.Length == length && paths.Warnings.Contains("替换外层") && paths.Warnings.Contains("路径较长"), $"recognized bounded legacy slot {flavor} ({tail}) len={length}");
+                    check(paths.IsLegacyAppDataInstall && paths.LauncherRoot.Length == length && paths.Warnings.Contains("非必须") && paths.Warnings.Contains("可直接正常游玩") && paths.Warnings.Contains("路径较长"), $"recognized bounded legacy slot {flavor} ({tail}) len={length}");
                     // Explicitly exercise longPathsEnabled=false so dev machines with LongPathsEnabled=1 still enforce the 115/180 boundary.
                     check(RootLocationGuard.ValidateCore(paths.LauncherRoot, true, 0, allowLegacyLongPath: paths.IsLegacyAppDataInstall, longPathsEnabled: false) == paths.DataRoot, $"legacy length exception keeps normal data ownership {flavor} ({tail}) len={length}");
                     Reject(() => RootLocationGuard.ValidateCore(slot, true, 0, allowLegacyLongPath: false, longPathsEnabled: false), check, $"new portable entry retains 115 limit {flavor} ({tail}) len={length}");

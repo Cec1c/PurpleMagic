@@ -76,8 +76,9 @@ def core_session(install, client, logs, label, env=None, legacy=False):
         cards = request(2, "doctorRun")["state"]["doctor"]["cards"]
         assert len(cards) == 12
         if legacy:
-            assert "旧版单文件" in initial["state"]["message"]
-            assert "替换外层" in next(x for x in cards if x["id"] == "01_path")["message"]
+            assert initial["state"]["legacySingleFileEntry"] is True
+            assert "旧版单文件" not in initial["state"]["message"]
+            assert "非必须" in next(x for x in cards if x["id"] == "01_path")["message"]
         core.stdin.close()
         core.wait(timeout=30)
         error = core.stderr.read()
