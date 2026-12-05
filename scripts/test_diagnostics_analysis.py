@@ -269,6 +269,17 @@ def _doctor_files():
 
 
 class DoctorAnalysisChecks(unittest.TestCase):
+    def test_legacy_info_card_and_unknown_status(self):
+        files = _doctor_files()
+        report = dict(scanId='1'*32, startedUtc='2026-12-04T09:00:00Z', completedUtc='2026-12-04T09:00:01Z', running=False,
+                      cards=[dict(id='01_path', title='Path', status='info', message='Legacy entry remains usable', actions=[])], repairs=[], summary='Fixture')
+        files['doctor-report.json'] = json.dumps(report).encode()
+        self.assertTrue(self.analyze_files(files)['verified'])
+        report['cards'][0]['status'] = 'unknown'
+        files['doctor-report.json'] = json.dumps(report).encode()
+        with self.assertRaisesRegex(ValueError, 'Doctor card shape'):
+            self.analyze_files(files)
+
     def test_optional_doctor_report_and_injection(self):
         files = _doctor_files()
         report = dict(scanId='1'*32, startedUtc='2026-12-04T09:00:00Z', completedUtc='2026-12-04T09:00:01Z', running=False,
