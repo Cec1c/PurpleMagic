@@ -37,10 +37,12 @@ public sealed record LauncherPaths(string LauncherRoot, string InstallRoot, stri
                 root = install;
                 var identity = Path.Combine(install, "launcher.id");
                 SafeFiles.NoLinks(identity);
-                var portable = flavor == "anticheat" ? runtime : channel;
+                var inPortableDirect = channel is not null && Path.GetFileName(channel).Equals("portable", StringComparison.OrdinalIgnoreCase);
+                var inPortableAntiCheat = flavor == "anticheat" &&
+                    channel is not null && Path.GetFileName(channel).Equals("anticheat", StringComparison.OrdinalIgnoreCase) &&
+                    runtime is not null && Path.GetFileName(runtime).Equals("portable", StringComparison.OrdinalIgnoreCase);
                 legacy = install != app && IsSlot(Path.GetFileName(install)) &&
-                    portable is not null && Path.GetFileName(portable).Equals("portable", StringComparison.OrdinalIgnoreCase) &&
-                    (flavor == "standard" || channel is not null && Path.GetFileName(channel).Equals("anticheat", StringComparison.OrdinalIgnoreCase)) &&
+                    (inPortableDirect || inPortableAntiCheat) &&
                     HasLegacyBundleIdentity(identity);
             }
         } else if (File.Exists(Path.Combine(install, "launcher.id"))) root = install;
@@ -86,7 +88,10 @@ public static class RootLocationGuard
 
     // Called before any launcher-owned state/extraction. The test override only
     // permits temporary/system test roots; archive names and ownership still fail closed.
-    public static string Validate(string launcherRoot, bool allowTempRoot, long minFreeBytes, bool allowLegacyLongPath = false)
+    public static string Validate(string launcherRoot, bool allowTempRoot, long minFreeBytes, bool allowLegacyLongPath = false) =>
+        ValidateCore(launcherRoot, allowTempRoot, minFreeBytes, allowLegacyLongPath, LongPathsEnabled);
+
+    internal static string ValidateCore(string launcherRoot, bool allowTempRoot, long minFreeBytes, bool allowLegacyLongPath, bool longPathsEnabled)
     {
         if (launcherRoot.StartsWith(@"\\", StringComparison.Ordinal))
             throw new RootLocationException(@"不支持从网络共享路径（\\...）直接运行登录器。请将客户端与登录器复制到本机普通目录（如 D:\Games\DNF）。");
@@ -96,7 +101,7 @@ public static class RootLocationGuard
         if (!allowTempRoot && new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.Windows }
             .Any(folder => Under(root, Environment.GetFolderPath(folder))))
             throw new RootLocationException(@"登录器位于系统受保护目录。请将客户端与登录器整体移到普通可写目录（如 D:\Games\DNF）后重新打开。");
-        if (root.Length > (allowLegacyLongPath ? 180 : 115) && !LongPathsEnabled)
+        if (root.Length > (allowLegacyLongPath ? 180 : 115) && !longPathsEnabled)
             throw new RootLocationException($"登录器所在目录路径过长（当前 {root.Length} 个字符），可能导致解压或自更新失败。请移动到较短目录后重新打开。");
         var data = Path.Combine(root, LauncherPaths.DataDirectoryName);
         try {
