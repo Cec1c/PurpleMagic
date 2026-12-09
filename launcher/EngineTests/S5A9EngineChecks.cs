@@ -78,6 +78,11 @@ internal static class S5A9EngineChecks
             using var other=new NativeAccountLaunch(profile,"another",launches);check(true,"95 different-account launch admitted");
         }
         check(NativeAccountLaunch.Key(profile,"example")!=NativeAccountLaunch.Key(profile with{GameHost="192.0.2.2"},"example"),"95 account admission scoped to server");
+        if(OperatingSystem.IsWindows()) {
+            File.WriteAllText(Path.Combine(launches,NativeAccountLaunch.Key(profile,"reused-pid")+".process"),"4 1");
+            using var reused=new NativeAccountLaunch(profile,"reused-pid",launches);
+            check(true,"95 stale receipt reused by protected System PID 4 does not lock account");
+        }
         await ProcessReceipt(temp,profile,launches,check,Reject);
     }
     private static async Task ProcessReceipt(string temp,PlayerProfile profile,string launches,Action<bool,string> check,Action<Action,string> reject)
@@ -90,10 +95,16 @@ internal static class S5A9EngineChecks
         using var child=Process.Start(start)!;
         try {
             check(await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10))=="ready","95 isolated process fixture ready");
+            File.WriteAllText(Path.Combine(launches,NativeAccountLaunch.Key(profile,"persisted")+".process"),child.Id+" 1");
+            using(var stale=new NativeAccountLaunch(profile,"persisted",launches))
+                check(true,"95 matching process name with different creation time releases stale receipt");
             using(var lease=new NativeAccountLaunch(profile,"persisted",launches))lease.Started(child);
             reject(()=>{using var duplicate=new NativeAccountLaunch(profile,"persisted",launches);},"95 same account remains blocked after launcher lease closes");
             await child.StandardInput.WriteLineAsync("exit");await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
             using var next=new NativeAccountLaunch(profile,"persisted",launches);check(true,"95 exited process releases account admission");
+            using var unavailable=new Process();
+            next.Started(unavailable);
+            check(true,"95 admission cleanup tolerates unavailable process identity");
         } finally { if(!child.HasExited){child.Kill();await child.WaitForExitAsync();} }
     }
 }

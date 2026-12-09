@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
@@ -29,9 +30,20 @@ internal sealed class NativeAccountLaunch : IDisposable
                 throw new InvalidDataException("账号启动记录无效，请联系管理员。");
             Process? process = null;
             try { process = Process.GetProcessById(pid); } catch (ArgumentException) { }
-            using (process) if (process is not null && !process.HasExited &&
-                process.StartTime.ToUniversalTime().ToFileTimeUtc() == created && process.ProcessName.Equals(profile.ClientSpec.ProcessName, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("该账号已经启动，请使用另一个账号。");
+            using (process) {
+                if (process is null) return;
+                bool active;
+                try {
+                    // Unrelated protected processes can reuse a stale PID. Compare
+                    // the snapshot name before opening handles for exit/start time.
+                    if (!process.ProcessName.Equals(profile.ClientSpec.ProcessName, StringComparison.OrdinalIgnoreCase)) return;
+                    active = !process.HasExited && process.StartTime.ToUniversalTime().ToFileTimeUtc() == created;
+                } catch (Exception error) when (error is InvalidOperationException or ArgumentException) { return; }
+                catch (Win32Exception) {
+                    throw new InvalidOperationException("该账号可能已在其他权限的游戏客户端中运行，请先关闭游戏后重试。");
+                }
+                if (active) throw new InvalidOperationException("该账号已经启动，请使用另一个账号。");
+            }
         } catch { gate.Dispose(); throw; }
     }
     internal void Started(Process process)
@@ -42,8 +54,12 @@ internal sealed class NativeAccountLaunch : IDisposable
                 process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString(CultureInfo.InvariantCulture)));
         } catch {
             // A newly created process must not survive an admission-record failure.
-            if (process.HasExited) return;
-            process.Kill();
+            if (LauncherEngine.HasProcessExited(process)) return;
+            try { process.Kill(); }
+            catch (Exception error) when (error is InvalidOperationException or Win32Exception) {
+                if (LauncherEngine.HasProcessExited(process)) return;
+                throw new InvalidOperationException("无法保存账号启动记录，请先关闭本次游戏后重试。");
+            }
             throw new IOException("无法保存账号启动记录，本次游戏进程已关闭，请重试。");
         }
     }
