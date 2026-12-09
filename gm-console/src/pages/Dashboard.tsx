@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   ArrowUpRight,
@@ -16,6 +16,7 @@ import {
   LibraryBig,
 } from "lucide-react";
 import { useLive } from "../api/context";
+import { shouldRefreshOnVisibility } from "../api/http";
 import { useEnterMotion } from "../motion";
 import { Modal, type PageProps } from "../ui";
 import { ItemLibrary } from "./Query";
@@ -83,8 +84,8 @@ export function Dashboard(props: PageProps) {
     [live],
   );
   const [data, setData] = useState<DashboardResult>(() =>
-    live
-      ? { failures: [] }
+    client
+      ? client.peek()
       : {
           snapshot: demoSnapshot(),
           news: [
@@ -110,22 +111,29 @@ export function Dashboard(props: PageProps) {
           failures: [],
         },
   );
-  const [loading, setLoading] = useState(!!live),
+  const [loading, setLoading] = useState(() => !!live && !data.snapshot),
     [revision, setRevision] = useState(0),
     [library, setLibrary] = useState(false);
   const refreshRevision = props.state.api?.resources.dashboardRefresh?.revision;
+  const lastManualRef = useRef({ revision: 0, refreshRevision });
+  const lastLoadAtRef = useRef(0);
   const motion = useEnterMotion("dashboard");
   useEffect(() => {
     if (!client || !live) return;
     let disposed = false,
       running = false;
     const controller = new AbortController();
-    const load = async () => {
+    const isManual =
+      revision !== lastManualRef.current.revision ||
+      refreshRevision !== lastManualRef.current.refreshRevision;
+    lastManualRef.current = { revision, refreshRevision };
+    const load = async (fresh = false) => {
       if (running || document.hidden) return;
       running = true;
       setLoading(true);
       try {
-        const next = await client.load(controller.signal);
+        const next = await client.load(controller.signal, { fresh });
+        lastLoadAtRef.current = Date.now();
         if (!disposed)
           setData((previous) => ({
             ...next,
@@ -148,10 +156,12 @@ export function Dashboard(props: PageProps) {
         if (!disposed) setLoading(false);
       }
     };
-    void load();
-    const timer = setInterval(() => void load(), 60000);
+    void load(isManual);
+    const timer = setInterval(() => void load(false), 60000);
     const visible = () => {
-      if (!document.hidden) void load();
+      if (!document.hidden && shouldRefreshOnVisibility(Date.now(), lastLoadAtRef.current, live.http.lastReadAt)) {
+        void load(false);
+      }
     };
     document.addEventListener("visibilitychange", visible);
     return () => {

@@ -10,18 +10,32 @@ export function BenefitReconciliation() {
     if (!live?.meta.features.backgroundBenefits) return;
     const controller = new AbortController();
     let active = false;
+    let lastReadAt = 0;
     const read = async () => {
       if (active) return;
       active = true;
       try {
         const r = await live.http.get("/api/v1/benefits/reconciliation", controller.signal);
-        if (!controller.signal.aborted) { setStatus(r.data); setError(""); }
+        if (!controller.signal.aborted) { setStatus(r.data); setError(""); lastReadAt = Date.now(); }
       } catch (e) { if (!controller.signal.aborted) setError((e as Error).message); }
       finally { active = false; }
     };
     void read();
-    const timer = setInterval(() => void read(), 15000);
-    return () => { clearInterval(timer); controller.abort(); };
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void read();
+    }, 15000);
+    const onVisible = () => {
+      if (typeof document !== "undefined" && !document.hidden && Date.now() - lastReadAt >= 15000) {
+        void read();
+      }
+    };
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisible);
+      controller.abort();
+    };
   }, [live]);
   const date = (s: string) => new Date(s).toLocaleString("zh-CN", { hour12: false });
   return <div className="glass benefit-reconciliation" role="status">

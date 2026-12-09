@@ -11,11 +11,29 @@ export function IPRangeBans(){
  const [preview,setPreview]=useState<Preview|null>(null),[release,setRelease]=useState<Range|null>(null),[reason,setReason]=useState(""),[hours,setHours]=useState("24");
  const request=useRef<{target:string;reason:string;expiresAt:string|null;requestId:string}|null>(null);
  const polling=useRef(false);
+ const lastLoadAt=useRef(0);
  async function load(signal?:AbortSignal){
   if(!live||polling.current)return;polling.current=true;
-  try{const data=await live.ipRanges(signal);if(!signal?.aborted)setRows(data);}catch(e){if(!signal?.aborted)setMessage((e as Error).message)}finally{polling.current=false;}
+  try{const data=await live.ipRanges(signal);if(!signal?.aborted){setRows(data);lastLoadAt.current=Date.now();}}catch(e){if(!signal?.aborted)setMessage((e as Error).message)}finally{polling.current=false;}
  }
- useEffect(()=>{const controller=new AbortController();void load(controller.signal);const timer=setInterval(()=>void load(controller.signal),3000);return()=>{controller.abort();clearInterval(timer)}},[live]);
+ useEffect(()=>{
+  const controller=new AbortController();
+  void load(controller.signal);
+  const timer=setInterval(()=>{
+   if(typeof document!=="undefined"&&document.hidden)return;
+   void load(controller.signal);
+  },3000);
+  const onVisible=()=>{
+   if(typeof document!=="undefined"&&!document.hidden&&Date.now()-lastLoadAt.current>=3000){
+    void load(controller.signal);
+   }
+  };
+  if(typeof document!=="undefined")document.addEventListener("visibilitychange",onVisible);
+  return()=>{
+   controller.abort();clearInterval(timer);
+   if(typeof document!=="undefined")document.removeEventListener("visibilitychange",onVisible);
+  };
+ },[live]);
  async function prepare(){
   if(!live||loading)return;setLoading(true);setMessage("");
   try{setPreview(await live.previewIPRange(target));request.current=null;setReason("");setHours("24");}catch(e){setMessage((e as Error).message)}finally{setLoading(false)}

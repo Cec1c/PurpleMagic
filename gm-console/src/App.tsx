@@ -1,5 +1,6 @@
-import { DelayedSpinner } from "./Loading";
-import { useEffect, useState, useMemo } from "react";
+import { DelayedSpinner, LoadingSkeleton } from "./Loading";
+import { ChunkErrorBoundary } from "./ChunkErrorBoundary";
+import { Suspense, useEffect, useRef, useState, useMemo } from "react";
 import {
   LayoutDashboard,
   Backpack,
@@ -31,7 +32,6 @@ import {
 } from "lucide-react";
 import type { Command, Section, Selection } from "./domain";
 import { applyCommand, isDirectCommand, resolveRecipients } from "./domain";
-import { initialState, loadState, persistState } from "./fixtures";
 import {
   Identity,
   IconButton,
@@ -41,19 +41,26 @@ import {
   number,
   type PageProps,
 } from "./ui";
-import { AccountManagerModal } from "./AccountManagerModal";
-import { Inventory } from "./pages/Inventory";
-import { Dashboard } from "./pages/Dashboard";
-import { Players, PlayerPicker } from "./pages/Players";
-import { MailPage } from "./pages/Mail";
-import { QuestPage } from "./pages/Quests";
-import { GmPage } from "./pages/Gm";
-import { AntiCheatPage } from "./pages/AntiCheat";
-import { ActivitiesPage } from "./pages/Activities";
-import { BenefitsPage } from "./pages/Benefits";
-import { SystemSettings } from "./pages/SystemSettings";
+import {
+  AccountManagerModal,
+  Inventory,
+  Dashboard,
+  Players,
+  PlayerPicker,
+  MailPage,
+  QuestPage,
+  GmPage,
+  AntiCheatPage,
+  ActivitiesPage,
+  BenefitsPage,
+  SystemSettings,
+  Settings,
+  preloadSection,
+  syncFixtures,
+  loadDemoFixtures,
+  type DemoFixtures,
+} from "./pages/page-modules";
 import { shouldRefreshOnVisibility } from "./api/http";
-import { Settings } from "./pages/Settings";
 import { ConsoleAPI } from "./api/console";
 import { emptyState } from "./api/model";
 import { LiveContext } from "./api/context";
@@ -146,7 +153,8 @@ function readSection(): Section {
 }
 
 export function App() {
-  const [state, setState] = useState(() => (demo ? loadState() : emptyState())),
+  const demoFixturesRef = useRef<DemoFixtures | null>(syncFixtures);
+  const [state, setState] = useState(() => (demo && syncFixtures ? syncFixtures.loadState() : emptyState())),
     [section, setSection] = useState<Section>(readSection),
     [characterId, setCharacterId] = useState(demo ? "1" : ""),
     [selection, setSelection] = useState<Selection>({
@@ -201,7 +209,7 @@ export function App() {
           return;
         }
         lastVisibilityRefreshAt = now;
-        live.http.invalidate(["players", "directory", "presence"]);
+        live.http.markStale(["players", "directory", "presence"]);
         void live.guard(async () => {
           if (live.sectionId === "inventory") await live.inventory(live.meta.inventory.tab as import("./domain").InventoryTab);
           else if (live.sectionId === "accounts") {
@@ -215,7 +223,17 @@ export function App() {
     return () => document.removeEventListener("visibilitychange", visible);
   }, [live]);
   useEffect(() => {
-    if (demo) persistState(state);
+    if (!demo || demoFixturesRef.current) return;
+    let active = true;
+    void loadDemoFixtures().then((mod) => {
+      if (!active) return;
+      demoFixturesRef.current = mod;
+      setState(mod.loadState());
+    });
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    if (demo && demoFixturesRef.current) demoFixturesRef.current.persistState(state);
   }, [state]);
   useEffect(() => {
     const root = document.documentElement;
@@ -393,9 +411,10 @@ export function App() {
           <a
             href="#inventory"
             className="brand"
+            onMouseEnter={() => preloadSection("inventory")}
             onClick={() => go("inventory")}
           >
-            <img className="brand-image" src="./brand/witch.png" alt="" width="36" height="36" />
+            <img className="brand-image" src="./brand/witch-112.webp" alt="" width="36" height="36" />
             <div>
               <strong>
                 Purple<span>Magic</span>
@@ -411,6 +430,8 @@ export function App() {
                 aria-current={section === n.id ? "page" : undefined}
                 key={n.id}
                 className={section === n.id ? "active" : ""}
+                onMouseEnter={() => preloadSection(n.id)}
+                onFocus={() => preloadSection(n.id)}
                 onClick={() => go(n.id)}
               >
                 <n.icon size={18} />
@@ -426,12 +447,21 @@ export function App() {
             <a
               href="#settings"
               className={section === "settings" ? "active" : ""}
+              onMouseEnter={() => preloadSection("settings")}
+              onFocus={() => preloadSection("settings")}
               onClick={() => go("settings")}
             >
               <Megaphone size={18} />
               公告与下载源
             </a>
-            <a href="#system" className={section === "system" ? "active" : ""} aria-current={section === "system" ? "page" : undefined} onClick={() => go("system")}>
+            <a
+              href="#system"
+              className={section === "system" ? "active" : ""}
+              aria-current={section === "system" ? "page" : undefined}
+              onMouseEnter={() => preloadSection("system")}
+              onFocus={() => preloadSection("system")}
+              onClick={() => go("system")}
+            >
               <Settings2 size={18} />系统设置
             </a>
           </nav>
@@ -704,31 +734,39 @@ export function App() {
                   )}
                 </div>
               ) : (
-                <>
-                  {section === "inventory" ? (
-                    <Inventory {...props} />
-                  ) : section === "query" ? (
-                    <Dashboard {...props} />
-                  ) : section === "accounts" ? (
-                    <Players {...props} accountMode />
-                  ) : section === "mail" ? (
-                    <MailPage {...props} />
-                  ) : section === "quests" ? (
-                    <QuestPage {...props} />
-                  ) : section === "anti-cheat" ? (
-                    <AntiCheatPage {...props} />
-                  ) : section === "activities" ? (
-                    <ActivitiesPage {...props} />
-                  ) : section === "benefits" ? (
-                    <BenefitsPage {...props} />
-                  ) : section === "system" ? (
-                    <SystemSettings {...props} />
-                  ) : section === "gm" ? (
-                    <GmPage {...props} />
-                  ) : (
-                    <Settings {...props} />
-                  )}
-                </>
+                <ChunkErrorBoundary resetKey={section}>
+                  <Suspense
+                    fallback={
+                      <div className="glass content-panel" role="status">
+                        <LoadingSkeleton rows={4} />
+                      </div>
+                    }
+                  >
+                    {section === "inventory" ? (
+                      <Inventory {...props} />
+                    ) : section === "query" ? (
+                      <Dashboard {...props} />
+                    ) : section === "accounts" ? (
+                      <Players {...props} accountMode />
+                    ) : section === "mail" ? (
+                      <MailPage {...props} />
+                    ) : section === "quests" ? (
+                      <QuestPage {...props} />
+                    ) : section === "anti-cheat" ? (
+                      <AntiCheatPage {...props} />
+                    ) : section === "activities" ? (
+                      <ActivitiesPage {...props} />
+                    ) : section === "benefits" ? (
+                      <BenefitsPage {...props} />
+                    ) : section === "system" ? (
+                      <SystemSettings {...props} />
+                    ) : section === "gm" ? (
+                      <GmPage {...props} />
+                    ) : (
+                      <Settings {...props} />
+                    )}
+                  </Suspense>
+                </ChunkErrorBoundary>
               )}
             </div>
             <footer className="page-footer">
@@ -759,29 +797,37 @@ export function App() {
             wide
             onClose={() => setPickCharacter(false)}
           >
-            <PlayerPicker
-              state={state}
-              selection={selection}
-              setSelection={chooseSelection}
-              pickOnly
-              onChoose={selectCharacter}
-              onManageAccount={(id, name) => {
-                setPickCharacter(false);
-                setManageAccount({ id, name });
-              }}
-            />
+            <ChunkErrorBoundary resetKey="picker">
+              <Suspense fallback={<LoadingSkeleton rows={3} />}>
+                <PlayerPicker
+                  state={state}
+                  selection={selection}
+                  setSelection={chooseSelection}
+                  pickOnly
+                  onChoose={selectCharacter}
+                  onManageAccount={(id, name) => {
+                    setPickCharacter(false);
+                    setManageAccount({ id, name });
+                  }}
+                />
+              </Suspense>
+            </ChunkErrorBoundary>
           </Modal>
         )}
         {manageAccount && (
-          <AccountManagerModal
-            accountId={manageAccount.id}
-            accountName={manageAccount.name}
-            state={state}
-            request={request}
-            onClose={() => setManageAccount(null)}
-            onSelectCharacter={selectCharacter}
-            go={go}
-          />
+          <ChunkErrorBoundary resetKey={`account-${manageAccount.id}`}>
+            <Suspense fallback={null}>
+              <AccountManagerModal
+                accountId={manageAccount.id}
+                accountName={manageAccount.name}
+                state={state}
+                request={request}
+                onClose={() => setManageAccount(null)}
+                onSelectCharacter={selectCharacter}
+                go={go}
+              />
+            </Suspense>
+          </ChunkErrorBoundary>
         )}
         {state.api?.pending && !state.api.pending.hidden && <LiveConfirmation pending={state.api.pending} />}
         {receiptPanel && live && <OperationHistory onClose={() => setReceiptPanel(false)} />}
@@ -1025,7 +1071,7 @@ export function App() {
                 <button
                   className="primary"
                   onClick={() => {
-                    setState(initialState());
+                    if (demoFixturesRef.current) setState(demoFixturesRef.current.initialState());
                     setSelection({ accounts: [], characters: [] });
                     setCharacterId("1");
                     setReset(false);

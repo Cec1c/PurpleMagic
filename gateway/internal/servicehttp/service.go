@@ -28,11 +28,12 @@ const MaxResponse = 16 << 20
 type identityKey struct{}
 
 type Config struct {
-	URL        string `json:"url"`
-	Token      string `json:"token"`
-	CAFile     string `json:"caFile,omitempty"`
-	ServerName string `json:"serverName,omitempty"`
-	PVFSHA256  string `json:"pvfSha256"`
+	URL             string        `json:"url"`
+	Token           string        `json:"token"`
+	CAFile          string        `json:"caFile,omitempty"`
+	ServerName      string        `json:"serverName,omitempty"`
+	PVFSHA256       string        `json:"pvfSha256"`
+	IdleConnTimeout time.Duration `json:"-"`
 }
 
 type Client struct {
@@ -54,7 +55,11 @@ func New(c Config) (*Client, error) {
 	transport.Proxy = nil
 	transport.MaxIdleConns = 32
 	transport.MaxIdleConnsPerHost = 16
-	transport.IdleConnTimeout = 90 * time.Second
+	idleTimeout := c.IdleConnTimeout
+	if idleTimeout <= 0 {
+		idleTimeout = 90 * time.Second
+	}
+	transport.IdleConnTimeout = idleTimeout
 	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, ServerName: c.ServerName}
 	if c.CAFile != "" {
 		pem, err := os.ReadFile(c.CAFile)

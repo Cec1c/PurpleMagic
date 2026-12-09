@@ -39,14 +39,20 @@ func (s *Server) v1OperationRoutes(read, write *http.ServeMux) {
 	write.HandleFunc("POST /api/v1/mail/online-preview", s.v1OnlineMailPreview)
 	write.HandleFunc("POST /api/v1/tasks/{id}/run", s.v1RunTask)
 }
+func (s *Server) v1CSRFForToken(token string) string {
+	if token == "" {
+		return ""
+	}
+	mac := hmac.New(sha256.New, []byte("gm-v1-csrf:"+s.cfg.Password))
+	mac.Write([]byte(token))
+	return hex.EncodeToString(mac.Sum(nil))
+}
 func (s *Server) v1CSRF(r *http.Request) string {
 	c, err := r.Cookie(CookieName)
 	if err != nil {
 		return ""
 	}
-	mac := hmac.New(sha256.New, []byte("gm-v1-csrf:"+s.cfg.Password))
-	mac.Write([]byte(c.Value))
-	return hex.EncodeToString(mac.Sum(nil))
+	return s.v1CSRFForToken(c.Value)
 }
 func (s *Server) v1CheckWrite(w http.ResponseWriter, r *http.Request) bool {
 	if !servicehttp.Authenticated(r) && (r.Header.Get("Sec-Fetch-Site") == "cross-site" || s.v1CSRF(r) == "" || !hmac.Equal([]byte(r.Header.Get("X-CSRF-Token")), []byte(s.v1CSRF(r)))) {
