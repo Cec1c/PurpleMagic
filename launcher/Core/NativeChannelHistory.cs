@@ -38,6 +38,7 @@ public static class NativeChannelHistory
     public static bool Prepare(PlayerProfile profile, ChannelProbeResult directory)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        if (profile.ClientSpec.IsS5A9) return false;
         if (profile.ChannelHistory is not { } compatibility) return false;
         ValidateCompatibility(profile, GetACP());
         ChannelProbe.ValidateDirectoryServer(directory.ServerId, profile.ChannelServerId, profile.PreviousChannelServerId);
@@ -48,14 +49,14 @@ public static class NativeChannelHistory
         }, directory.ServerId);
     }
 
-    public static string ConfigurationPath()
+    public static string ConfigurationPath(ClientProfileSpec? spec = null)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         var folder = new Guid("A520A1A4-1780-4FF6-BD18-167343C5AF16"); // FOLDERID_LocalAppDataLow
         var result = SHGetKnownFolderPath(ref folder, 0, IntPtr.Zero, out var pointer);
         if (result != 0) Marshal.ThrowExceptionForHR(result);
         string path;
-        try { path = Path.Combine(Marshal.PtrToStringUni(pointer)!, "DNF", "DNF.cfg"); }
+        try { path = Path.Combine(Marshal.PtrToStringUni(pointer)!, (spec ?? ClientProfileSpec.Resolve(null)).ConfigSubdirectory, "DNF.cfg"); }
         finally { Marshal.FreeCoTaskMem(pointer); }
         return path;
     }

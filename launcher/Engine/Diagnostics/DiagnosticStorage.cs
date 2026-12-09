@@ -84,7 +84,7 @@ internal sealed class DiagnosticStorage
             result.AppendLine($"{Beijing(row.Utc)} · {row.Reason} · 退出码 {row.Fields.GetValueOrDefault("exit_code")?.Value?.ToString() ?? "—"}");
         return DiagnosticPrivacy.Text(result.ToString());
     }
-    private static byte[] Package(DiagnosticArchive archive, DoctorReport? doctor = null)
+    private static byte[] Package(DiagnosticArchive archive, DoctorReport? doctor = null, string? nativeLog = null)
     {
         var gap = Gap(archive.Index.Summary.Integrity);
         var events = Lines(Events(archive)); var telemetry = Lines(archive.Telemetry);
@@ -92,7 +92,7 @@ internal sealed class DiagnosticStorage
         using var output = new MemoryStream();
         using (var zip = new ZipArchive(output, ZipArchiveMode.Create, true)) {
             void Entry(string name, byte[] bytes) { using var stream = zip.CreateEntry(name, CompressionLevel.Fastest).Open(); stream.Write(bytes); }
-            Entry("summary.txt", Encoding.UTF8.GetBytes(string.Concat(((doctor?.Summary + "\n" ?? "") + Summary(archive)).Take(4000))));
+            Entry("summary.txt", Encoding.UTF8.GetBytes(string.Concat(((nativeLog ?? "") + (doctor?.Summary + "\n" ?? "") + Summary(archive)).Take(4000))));
             if (doctor is not null) Entry("doctor-report.json", DoctorBundle.Encode(doctor));
             Entry("manifest.json", Json(archive.Index, DiagnosticJson.Default.DiagnosticLogIndex));
             Entry("integrity.json", Json(archive.Index.Summary.Integrity!, DiagnosticJson.Default.DiagnosticIntegrity));
@@ -214,7 +214,7 @@ internal sealed class DiagnosticStorage
             Cleanup();
         }
     }
-    internal DiagnosticExport Export(string id, string target, DoctorReport? doctor = null)
+    internal DiagnosticExport Export(string id, string target, DoctorReport? doctor = null, string? nativeLog = null)
     {
         lock (gate) {
             var archive = ReadArchive(id) ?? throw new InvalidDataException("这份日志已清理，请选择最近的日志。");
@@ -222,7 +222,7 @@ internal sealed class DiagnosticStorage
             if (!Path.GetExtension(target).Equals(".zip", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("请保存为 .zip 文件。");
             var relative = Path.GetRelativePath(root, target);
             if (!Directory.Exists(Path.GetDirectoryName(target)) || !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) && !Path.IsPathRooted(relative)) throw new InvalidDataException("请选择日志存储区以外的保存位置。");
-            var bytes = Package(archive, doctor); SafeFiles.Atomic(target, bytes);
+            var bytes = Package(archive, doctor, nativeLog); SafeFiles.Atomic(target, bytes);
             return new(target, bytes.Length, Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(), 1);
         }
     }

@@ -39,26 +39,56 @@ type Config struct {
 	GMPassword         string                    `json:"gm_password,omitempty"`
 }
 type Profile struct {
-	AllowedCloudDownloadHosts []string `json:"AllowedCloudDownloadHosts,omitempty"`
-	DownloadTransportPolicy   string   `json:"DownloadTransportPolicy,omitempty"`
-	EnableQQBinding           bool     `json:"EnableQQBinding,omitempty"`
-	RequireQQBinding          bool     `json:"RequireQQBinding,omitempty"`
-	ApiURL                    string   `json:"ApiUrl"`
-	CertificateSHA256         string   `json:"CertificateSha256"`
-	UpdatePublicKey           string   `json:"UpdatePublicKey"`
-	SettingsURL               string   `json:"SettingsUrl"`
-	GameHost                  string   `json:"GameHost"`
-	BootstrapPort             int      `json:"BootstrapPort"`
-	ExeSHA256                 string   `json:"ExeSha256"`
-	PvfSHA256                 string   `json:"PvfSha256"`
-	DefaultClientDirectory    string   `json:"DefaultClientDirectory"`
-	ChannelHistory            *History `json:"ChannelHistory,omitempty"`
-	ChannelServerID           int      `json:"ChannelServerId,omitempty"`
-	PreviousChannelServerID   *int     `json:"PreviousChannelServerId,omitempty"`
-	MinimumLauncherVersion    string   `json:"MinimumLauncherVersion,omitempty"`
+	ServerProfile                 string   `json:"ServerProfile,omitempty"`
+	RegistrationURL               string   `json:"RegistrationUrl,omitempty"`
+	RegistrationCertificateSHA256 string   `json:"RegistrationCertificateSha256,omitempty"`
+	AllowedCloudDownloadHosts     []string `json:"AllowedCloudDownloadHosts,omitempty"`
+	DownloadTransportPolicy       string   `json:"DownloadTransportPolicy,omitempty"`
+	EnableQQBinding               bool     `json:"EnableQQBinding,omitempty"`
+	RequireQQBinding              bool     `json:"RequireQQBinding,omitempty"`
+	ApiURL                        string   `json:"ApiUrl"`
+	CertificateSHA256             string   `json:"CertificateSha256"`
+	UpdatePublicKey               string   `json:"UpdatePublicKey"`
+	SettingsURL                   string   `json:"SettingsUrl"`
+	GameHost                      string   `json:"GameHost"`
+	BootstrapPort                 int      `json:"BootstrapPort"`
+	ExeSHA256                     string   `json:"ExeSha256"`
+	PvfSHA256                     string   `json:"PvfSha256"`
+	DefaultClientDirectory        string   `json:"DefaultClientDirectory"`
+	ChannelHistory                *History `json:"ChannelHistory,omitempty"`
+	ChannelServerID               int      `json:"ChannelServerId,omitempty"`
+	PreviousChannelServerID       *int     `json:"PreviousChannelServerId,omitempty"`
+	MinimumLauncherVersion        string   `json:"MinimumLauncherVersion,omitempty"`
 }
 
+func (p Profile) clientProfile() string {
+	if p.ServerProfile == "" {
+		return "s5a3"
+	}
+	return p.ServerProfile
+}
+func (p Profile) executable() string {
+	if p.clientProfile() == "s5a9" {
+		return "arad.exe"
+	}
+	return "dnf.exe"
+}
 func (p Profile) validateDirectory() error {
+	if p.clientProfile() != "s5a3" && p.clientProfile() != "s5a9" {
+		return errors.New("invalid server profile")
+	}
+	if p.clientProfile() == "s5a9" && (p.ChannelHistory != nil || p.EnableQQBinding || p.RequireQQBinding) {
+		return errors.New("unsupported s5a9 account or history policy")
+	}
+	if p.RegistrationURL != "" {
+		u, err := httpsURL(p.RegistrationURL)
+		if err != nil || p.clientProfile() != "s5a9" || u.Path != "/api/register" {
+			return errors.New("invalid registration URL")
+		}
+	}
+	if p.RegistrationCertificateSHA256 != "" && (p.RegistrationURL == "" || !digestPattern.MatchString(p.RegistrationCertificateSHA256)) {
+		return errors.New("invalid registration certificate")
+	}
 	if _, err := openlistdelivery.ValidateHostPatterns(p.AllowedCloudDownloadHosts); err != nil {
 		return err
 	}
@@ -73,10 +103,10 @@ func (p Profile) validateDirectory() error {
 	if p.ChannelHistory != nil && p.ChannelHistory.Adapter != "" && !regexp.MustCompile(`^[a-z0-9-]{1,64}$`).MatchString(p.ChannelHistory.Adapter) {
 		return errors.New("invalid channel history adapter")
 	}
-	if p.ChannelServerID < 0 || p.ChannelServerID >= 250 {
+	if p.ChannelServerID < 0 || p.ChannelServerID > 2147483647 || (p.clientProfile() == "s5a3" && p.ChannelServerID >= 250) {
 		return errors.New("invalid channel directory identity")
 	}
-	if old := p.PreviousChannelServerID; old != nil && (*old < 0 || *old >= 250 || *old == p.ChannelServerID) {
+	if old := p.PreviousChannelServerID; old != nil && (*old < 0 || *old > 2147483647 || (p.clientProfile() == "s5a3" && *old >= 250) || *old == p.ChannelServerID) {
 		return errors.New("invalid previous channel directory identity")
 	}
 	return nil
@@ -269,10 +299,16 @@ func safePath(p string) bool {
 	return true
 }
 func selectContent(m UpstreamManifest, s Source, p Profile, payloadHash string) (*Content, error) {
+	if err := p.validateDirectory(); err != nil {
+		return nil, err
+	}
 	content := &Content{Version: m.Version, SourceID: s.ID, Channel: m.Channel, SourceSequence: m.Sequence, SourcePayloadSHA256: payloadHash, Endpoint: strings.TrimRight(s.Endpoint, "/"), CertificateSHA256: s.CertificateSHA256, Files: []File{}}
-	required := map[string]string{"client/dnf.exe": p.ExeSHA256, "client/script.pvf": p.PvfSHA256}
+	required := map[string]string{"client/" + p.executable(): p.ExeSHA256, "client/script.pvf": p.PvfSHA256}
 	found := map[string]bool{}
 	for _, f := range m.Files {
+		if !safePath(f.Path) {
+			return nil, errors.New("invalid content path")
+		}
 		lower := strings.ToLower(f.Path)
 		expected, isRequired := required[lower]
 		if isRequired {
@@ -282,6 +318,11 @@ func selectContent(m UpstreamManifest, s Source, p Profile, payloadHash string) 
 			found[lower] = true
 		}
 		allowed := isRequired || lower == "client/dstr.dat" || (strings.HasPrefix(lower, "client/imagepacks2/") && strings.HasSuffix(lower, ".npk"))
+		if p.clientProfile() == "s5a9" {
+			allowed = allowed || lower == "client/aradbase.dll" || lower == "client/d95native.dll" || lower == "client/95jp.dll" || lower == "client/dpsmeter.ini" ||
+				(strings.HasPrefix(lower, "client/dps/") && strings.HasSuffix(lower, ".png")) ||
+				(strings.HasPrefix(lower, "client/soundpacks/") && strings.HasSuffix(lower, ".npk"))
+		}
 		if allowed && (f.Downloadable || isRequired) {
 			f.Path = f.Path[len("client/"):]
 			content.Files = append(content.Files, f)

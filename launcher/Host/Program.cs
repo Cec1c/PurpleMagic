@@ -11,6 +11,7 @@ Console.OutputEncoding = new System.Text.UTF8Encoding(false);
 
 using var profileStream = typeof(Program).Assembly.GetManifestResourceStream("profile.json")!;
 var profile = JsonSerializer.Deserialize(profileStream, CoreJson.Default.PlayerProfile)!;
+profile.ValidateClientProfile();
 if (args.Length > 0 && args[0] == "--doctor-fix") { Environment.Exit(await DoctorElevatedHelper.Run(args, profile)); return; }
 if (args.Length == 1 && args[0] == "--build-flavor") {
     profile.AntiCheat?.Validate();

@@ -21,7 +21,7 @@ public static class ChannelProbe
     private const int MaxPlain = 512 * 1024;
 
     public static void ValidateConfiguration(PlayerProfile profile) =>
-        ValidateDirectoryServer(profile.ChannelServerId, profile.ChannelServerId, profile.PreviousChannelServerId);
+        ValidateDirectoryServer(profile.ChannelServerId, profile.ChannelServerId, profile.PreviousChannelServerId, profile.ClientSpec);
 
     public static async Task<ChannelProbeResult> Check(PlayerProfile profile, Action<string>? progress = null, CancellationToken cancellation = default)
     {
@@ -56,7 +56,7 @@ public static class ChannelProbe
             "cain"u8.CopyTo(request.AsSpan(11));
             await stream.WriteAsync(request, cancel);
             var directory = Decode((await ReadPacket(stream, 0x12, cancel))[11..], key);
-            var ports = DirectoryPorts(directory, profile.GameHost, profile.ChannelServerId, profile.PreviousChannelServerId);
+            var ports = DirectoryPorts(directory, profile.GameHost, profile.ChannelServerId, profile.PreviousChannelServerId, profile.ClientSpec);
             var serverId = BinaryPrimitives.ReadInt32LittleEndian(directory.AsSpan(4));
             var count = BinaryPrimitives.ReadInt32LittleEndian(directory.AsSpan(8));
             stage = "G01";
@@ -70,7 +70,7 @@ public static class ChannelProbe
                 timeout.CancelAfter(TimeSpan.FromSeconds(6));
                 await game.ConnectAsync(profile.GameHost, port, timeout.Token);
             }));
-            return new ChannelProbeResult(count, selected.Length, ports.Select(port => port - 10000).ToArray()) { ServerId = serverId };
+            return new ChannelProbeResult(count, selected.Length, profile.ClientSpec.IsS5A9 ? [] : ports.Select(port => port - 10000).ToArray()) { ServerId = serverId };
         }
         catch (Exception error) when (error is IOException or InvalidDataException or SocketException or OperationCanceledException or CryptographicException)
         {
@@ -121,29 +121,31 @@ public static class ChannelProbe
         return aes.DecryptEcb(output.ToArray(), PaddingMode.None);
     }
 
-    internal static void ValidateDirectoryServer(int actual, int expected, int? previous)
+    internal static void ValidateDirectoryServer(int actual, int expected, int? previous, ClientProfileSpec? spec = null)
     {
-        if (expected is < 0 or >= 250 || previous is < 0 or >= 250 || previous == expected ||
+        if (expected < 0 || previous < 0 || (!(spec?.IsS5A9 ?? false) && (expected >= 250 || previous >= 250)) || previous == expected ||
             actual != expected && actual != previous)
             throw new InvalidDataException("Unexpected channel directory identity");
     }
 
-    internal static int[] DirectoryPorts(byte[] data, string expectedHost, int expectedServer = 0, int? previousServer = null)
+    internal static int[] DirectoryPorts(byte[] data, string expectedHost, int expectedServer = 0, int? previousServer = null, ClientProfileSpec? spec = null)
     {
+        spec ??= ClientProfileSpec.Resolve(null);
+        var stride = spec.DirectoryRowStride;
         if (data.Length < 12 || BinaryPrimitives.ReadInt32LittleEndian(data) != 1)
             throw new InvalidDataException("Invalid directory header");
-        ValidateDirectoryServer(BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(4)), expectedServer, previousServer);
+        ValidateDirectoryServer(BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(4)), expectedServer, previousServer, spec);
         var count = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(8));
-        if (count <= 0 || count > 1024 || data.Length < 12 + count * 48 || data.Length - (12 + count * 48) >= 16)
+        if (count <= 0 || count > 1024 || data.Length < 12 + count * stride || data.Length - (12 + count * stride) >= 16)
             throw new InvalidDataException("Invalid directory size");
         var expected = IPAddress.Parse(expectedHost);
         var ports = new HashSet<int>();
         for (var i = 0; i < count; i++)
         {
-            var row = data.AsSpan(12 + i * 48, 48);
-            var host = Encoding.ASCII.GetString(row.Slice(28, 16)).TrimEnd('\0');
-            var port = BinaryPrimitives.ReadInt32LittleEndian(row[44..]);
-            if (!IPAddress.TryParse(host, out var actual) || !actual.Equals(expected) || port is < 10001 or > 10999)
+            var row = data.AsSpan(12 + i * stride, stride);
+            var host = Encoding.ASCII.GetString(row.Slice(28, stride - 32)).TrimEnd('\0');
+            var port = BinaryPrimitives.ReadInt32LittleEndian(row[(stride - 4)..]);
+            if (!IPAddress.TryParse(host, out var actual) || !actual.Equals(expected) || (spec.IsS5A9 ? port is < 1024 or > 65535 : port is < 10001 or > 10999))
                 throw new InvalidDataException("Unexpected game destination");
             ports.Add(port);
         }

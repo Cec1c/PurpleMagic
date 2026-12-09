@@ -2,7 +2,7 @@ namespace Dnf90.Launcher.Doctor.Checks;
 internal static class FirewallCheck
 {
     internal static DoctorCheck[] Create(DoctorContext c) => [new("04_firewall","Windows 防火墙",async token=> {
-        var state=await DoctorSystem.Firewall(c.ClientDirectory,token);
+        var state=await DoctorSystem.Firewall(c.ClientDirectory,token,c.Profile.ClientSpec);
         return Describe(state);
     })];
     internal static DoctorCard Describe(DoctorFirewallState state)

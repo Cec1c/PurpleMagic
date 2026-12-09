@@ -40,12 +40,12 @@ internal static class ClientDirectoryDiscovery
         return string.Join(" ", warnings);
     }
 
-    internal static void RequireWritable(string directory)
+    internal static void RequireWritable(string directory, ClientProfileSpec? spec = null)
     {
         if (IsArchiveTemporary(directory)) throw new InvalidOperationException(DescribeInvalid(new(ClientDirectoryResolutionKind.ArchiveTemporary, directory)));
         SafeFiles.NoLinks(directory);
         try {
-            foreach (var name in new[] { "DNF.exe", "Script.pvf" }) {
+            foreach (var name in new[] { (spec ?? ClientProfileSpec.Resolve(null)).ExecutableName, "Script.pvf" }) {
                 var file = Path.Combine(directory, name); SafeFiles.NoLinks(file);
                 if (File.Exists(file) && (File.GetAttributes(file) & FileAttributes.ReadOnly) != 0)
                     throw new InvalidOperationException($"{name} 为只读文件，无法保存更新。请取消只读属性或将完整客户端移到可写目录。");
@@ -61,13 +61,13 @@ internal static class ClientDirectoryDiscovery
         }
     }
 
-    internal static string Find(string saved, string configured, string appDirectory, string? entryDirectory, string workingDirectory)
+    internal static string Find(string saved, string configured, string appDirectory, string? entryDirectory, string workingDirectory, ClientProfileSpec? spec = null)
     {
         // An existing valid selection wins; an outer wrapper directory saved previously
         // auto-resolves to its unique valid 1-level client subdirectory.
         if (!string.IsNullOrWhiteSpace(saved))
         {
-            var resolvedSaved = Resolve(saved);
+            var resolvedSaved = Resolve(saved, spec: spec);
             if (resolvedSaved.IsValid) return resolvedSaved.Path;
         }
         var app = Path.TrimEndingDirectorySeparator(appDirectory);
@@ -75,25 +75,27 @@ internal static class ClientDirectoryDiscovery
         var launcherRoot = LauncherPaths.ResolveFromAppDirectory(appDirectory, LauncherBuild.Flavor).LauncherRoot;
         foreach (var root in new[] { entryDirectory, launcherRoot, install, appDirectory, workingDirectory, configured })
         {
-            var selected = Inspect(root);
+            var selected = Inspect(root, spec);
             if (selected != "") return selected;
             if (string.IsNullOrWhiteSpace(root)) continue;
             foreach (var child in new[] { ".client", "client" })
             {
-                selected = Inspect(Path.Combine(root, child));
+                selected = Inspect(Path.Combine(root, child), spec);
                 if (selected != "") return selected;
             }
-            var unique = FindUniqueChild(root, requireRunnableFiles: true, MaxSubdirectoryScan);
+            var unique = FindUniqueChild(root, requireRunnableFiles: true, MaxSubdirectoryScan, spec);
             if (unique.Kind == ClientDirectoryResolutionKind.AutoResolvedSubdirectory) return unique.Path;
         }
         return "";
     }
 
-    internal static bool IsValidStructure(string? candidate)
+    internal static bool IsValidStructure(string? candidate, ClientProfileSpec? spec = null)
     {
         if (IsArchiveTemporary(candidate)) return false;
         var directory = NormalizeAccessibleDirectory(candidate);
         if (directory == "") return false;
+        // A selected 90-only directory must never receive a 95 update.
+        if (spec?.IsS5A9 == true && HasNonEmptyFile(directory, "DNF.exe")) return false;
         // Require real client resource layout that incremental patch downloads alone
         // never recreate: ImagePacks2 + SoundPacks + (Music or core native runtime DLLs).
         if (!HasRealDirectory(directory, "ImagePacks2") || !HasRealDirectory(directory, "SoundPacks")) return false;
@@ -101,7 +103,7 @@ internal static class ClientDirectoryDiscovery
                (HasNonEmptyFile(directory, "fmodex.dll") && HasNonEmptyFile(directory, "ijl15.dll"));
     }
 
-    internal static ClientDirectoryResolution Resolve(string? candidate, int maxSubdirectoryScan = MaxSubdirectoryScan)
+    internal static ClientDirectoryResolution Resolve(string? candidate, int maxSubdirectoryScan = MaxSubdirectoryScan, ClientProfileSpec? spec = null)
     {
         if (string.IsNullOrWhiteSpace(candidate))
             return new(ClientDirectoryResolutionKind.Empty, "");
@@ -109,9 +111,9 @@ internal static class ClientDirectoryDiscovery
         var directory = NormalizeAccessibleDirectory(candidate);
         if (directory == "")
             return new(ClientDirectoryResolutionKind.NotFoundOrInvalid, "");
-        if (IsValidStructure(directory))
+        if (IsValidStructure(directory, spec))
             return new(ClientDirectoryResolutionKind.Valid, directory);
-        return FindUniqueChild(directory, requireRunnableFiles: false, maxSubdirectoryScan);
+        return FindUniqueChild(directory, requireRunnableFiles: false, maxSubdirectoryScan, spec);
     }
 
     internal static string DescribeInvalid(ClientDirectoryResolution resolution) => resolution.Kind switch
@@ -130,7 +132,7 @@ internal static class ClientDirectoryDiscovery
             "所选目录不是完整的游戏客户端目录（缺少 ImagePacks2、SoundPacks 或 Music 等核心资源），已拦截更新以防写入错误目录；请点击「更改」选择正确的客户端目录。"
     };
 
-    private static ClientDirectoryResolution FindUniqueChild(string? parentCandidate, bool requireRunnableFiles, int maxSubdirectoryScan)
+    private static ClientDirectoryResolution FindUniqueChild(string? parentCandidate, bool requireRunnableFiles, int maxSubdirectoryScan, ClientProfileSpec? spec)
     {
         var parent = NormalizeAccessibleDirectory(parentCandidate);
         if (parent == "") return new(ClientDirectoryResolutionKind.NotFoundOrInvalid, "");
@@ -158,7 +160,7 @@ internal static class ClientDirectoryDiscovery
                     break;
                 }
                 scanned++;
-                var ok = requireRunnableFiles ? Inspect(sub) != "" : IsValidStructure(sub);
+                var ok = requireRunnableFiles ? Inspect(sub, spec) != "" : IsValidStructure(sub, spec);
                 if (!ok) continue;
                 matchedCount++;
                 if (matchedCount == 1) matchedPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sub));
@@ -174,13 +176,13 @@ internal static class ClientDirectoryDiscovery
             : new(ClientDirectoryResolutionKind.NotFoundOrInvalid, "", scanned, truncated, matchedCount);
     }
 
-    private static string Inspect(string? candidate)
+    private static string Inspect(string? candidate, ClientProfileSpec? spec)
     {
         var directory = NormalizeAccessibleDirectory(candidate);
-        if (directory == "" || !IsValidStructure(directory)) return "";
+        if (directory == "" || !IsValidStructure(directory, spec)) return "";
         // Automatic startup discovery requires non-empty baseline client files as well,
         // while still accepting older versions so they can be updated.
-        return HasNonEmptyFile(directory, "DNF.exe") && HasNonEmptyFile(directory, "Script.pvf") ? directory : "";
+        return HasNonEmptyFile(directory, (spec ?? ClientProfileSpec.Resolve(null)).ExecutableName) && HasNonEmptyFile(directory, "Script.pvf") ? directory : "";
     }
 
     private static string NormalizeAccessibleDirectory(string? candidate)

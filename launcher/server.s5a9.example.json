@@ -1,0 +1,10 @@
+{
+  "ServerProfile": "s5a9",
+  "ApiUrl": "https://players.example.com:8443",
+  "GameHost": "203.0.113.10",
+  "BootstrapPort": 23100,
+  "ChannelServerId": 1,
+  "MinimumLauncherVersion": "1.2.3",
+  "DefaultClientDirectory": "",
+  "RegistrationUrl": "https://players.example.com:8444/api/register"
+}

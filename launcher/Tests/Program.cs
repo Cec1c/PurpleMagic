@@ -56,6 +56,7 @@ try {
 } finally { Directory.Delete(temporary,true); }
 if (OperatingSystem.IsWindows()) NativeGateChecks.Run(Check, Reject);
 await ChannelProbeChecks.Run(Check, Reject);
+await S5A9Checks.Run(Check, Reject);
 ChannelHistoryChecks.Run(Check, Reject);
 UpdateChecks.Run(Check, Reject);
 GuildCompatibilityChecks.Run(Check, Reject);

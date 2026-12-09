@@ -16,7 +16,8 @@ internal static class DiagnosticPrivacy
             text = text.Replace(home, "%USERPROFILE%", StringComparison.OrdinalIgnoreCase)
                 .Replace(home.Replace('\\', '/'), "%USERPROFILE%", StringComparison.OrdinalIgnoreCase);
         }
-        return Regex.Replace(text, @"(?i)\bbearer\s+[^\s,;]+|\b(?:token|password|passwd|secret|ticket|api_key)\s*[:=]\s*[^\s,;]+", "[redacted]");
+        text = Regex.Replace(text, @"99\?[^\s]+", "[redacted-launch]");
+        return Regex.Replace(text, @"(?i)\bbearer\s+[^\s,;]+|\b(?:token|password|passwd|secret|ticket|api_key|md5|digest)\s*[:=]\s*[^\s,;]+", "[redacted]");
     }
     internal static byte[] Json(byte[] bytes)
     {
