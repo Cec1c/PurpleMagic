@@ -206,7 +206,7 @@ export function GmPage({ state, character, request, notify, openAccount }: PageP
                 <input
                   type="number"
                   min="1"
-                  max="90"
+                  max={state.api?.maxLevel ?? 90}
                   value={level}
                   onChange={(e) => setLevel(e.target.value)}
                 />

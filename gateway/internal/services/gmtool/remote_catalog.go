@@ -554,6 +554,23 @@ func NewCatalog(ctx context.Context, cfg Config, source dnfpvf.Source) (*Server,
 	return s, nil
 }
 
+// NewRemoteConsole owns only browser authentication. S5A9's runtime owns all
+// definitions; neither a local archive nor a background grant queue is opened.
+func NewRemoteConsole(cfg Config) (*Server, error) {
+	if len(cfg.Password) < 32 {
+		return nil, errors.New("invalid remote console credential")
+	}
+	cfg.RemoteCatalog = true
+	if cfg.Logger == nil {
+		cfg.Logger = func(string, ...any) {}
+	}
+	s := &Server{cfg: cfg, sessions: make(map[string]time.Time), failures: make(map[string][]time.Time), grants: make(map[string]grantRecord), pvf: newPVFCache()}
+	if err := s.loadRememberedSessions(); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
 func (s *Server) CatalogHandler(token string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /internal/catalog/v1/resolve", func(w http.ResponseWriter, r *http.Request) {

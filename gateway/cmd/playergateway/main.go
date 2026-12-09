@@ -261,7 +261,7 @@ func runGateway(ctx context.Context, c config) error {
 		servers = append(servers, &http.Server{Addr: c.QQBotListen, Handler: withQQBot(http.NotFoundHandler(), client, c.QQBotToken), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, MaxHeaderBytes: 4096})
 	}
 	var gmHub http.Handler
-	if hub != nil && c.Management != nil && c.Management.Catalog != nil {
+	if hub != nil && c.Management != nil && (c.Management.Catalog != nil || c.Management.Backend == "s5a9") {
 		gmHub = hub.GMHandler(c.Management.ServiceToken, c.Management.PVFSHA256)
 	} else if hub != nil && module != nil {
 		gmHub = hub.ConsoleHandler(module.HubSessionGuard)

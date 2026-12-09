@@ -24,6 +24,7 @@ import (
 type Module struct {
 	Handler         http.Handler
 	server          *gmtool.Server
+	s5a9            *gmtool.S5A9Provider
 	archive         *platformpvf.DiskArchive
 	clearProjection *mysql.ClearHistoryProjection
 	pools           map[string]*sql.DB
@@ -73,6 +74,15 @@ func Open(ctx context.Context, cfg Config, log func(string, ...any)) (_ *Module,
 		}
 	}()
 	var err error
+	if cfg.Backend == "s5a9" {
+		m.s5a9, err = gmtool.NewS5A9Provider(ctx, cfg.S5A9Config())
+		if err != nil {
+			return nil, err
+		}
+		m.Handler = m.s5a9.Handler()
+		close(m.done)
+		return m, nil
+	}
 	var source dnfpvf.Source
 	var catalog *gmtool.RemoteCatalog
 	if cfg.Catalog != nil {
@@ -201,6 +211,9 @@ func (m *Module) Close() error {
 	m.once.Do(func() {
 		m.cancel()
 		<-m.done
+		if m.s5a9 != nil {
+			m.s5a9.Close()
+		}
 		if m.clearProjection != nil {
 			result = errors.Join(result, m.clearProjection.Close())
 		}
@@ -219,5 +232,8 @@ func (m *Module) Close() error {
 
 // HubSessionGuard shares the integrated management session with Hub settings.
 func (m *Module) HubSessionGuard(next http.Handler) http.Handler {
+	if m.server == nil {
+		return http.NotFoundHandler()
+	}
 	return m.server.HubHandler(next)
 }

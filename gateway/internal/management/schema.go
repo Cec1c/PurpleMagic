@@ -13,6 +13,9 @@ import (
 
 // InitializeSchema is an explicit installation step. It never migrates game tables.
 func InitializeSchema(ctx context.Context, cfg Config) error {
+	if cfg.Backend == "s5a9" {
+		return errors.New("S5A9 management uses HTTP only; schema initialization is unavailable")
+	}
 	if err := cfg.Validate(); err != nil {
 		return err
 	}

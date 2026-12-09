@@ -11,6 +11,7 @@ import { ActivitiesPage } from "./Activities";
 import { BenefitsPage } from "./Benefits";
 import { SystemSettings } from "./SystemSettings";
 import { Settings } from "./Settings";
+import { S5A9Page } from "./S5A9";
 import { initialState, loadState, persistState } from "../fixtures";
 
 export type DemoFixtures = {
@@ -32,6 +33,7 @@ export async function loadDemoFixtures(): Promise<DemoFixtures> {
 export function preloadSection(_section: Section): void {}
 
 export {
+	S5A9Page,
   AccountManagerModal,
   Inventory,
   Dashboard,

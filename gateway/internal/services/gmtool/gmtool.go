@@ -60,8 +60,10 @@ const (
 
 // Config 是 GM 面板的启动配置。
 type Config struct {
-	Listen   string
-	Password string
+	// RemoteCatalog keeps browser sessions and routes definitions to PlayerGateway.
+	RemoteCatalog bool
+	Listen        string
+	Password      string
 	// LoginKeySHA256 optionally verifies a dedicated client login key.
 	LoginKeySHA256 string
 	// SessionStorePath persists remembered browser sessions, separate from PVF indexes.

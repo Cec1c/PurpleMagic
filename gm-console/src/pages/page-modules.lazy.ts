@@ -17,6 +17,7 @@ const loaders = {
 } as const;
 
 export const Dashboard = lazy(() => loaders.query().then((m) => ({ default: m.Dashboard })));
+export const S5A9Page = lazy(() => import("./S5A9").then(m => ({ default: m.S5A9Page })));
 export const Inventory = lazy(() => loaders.inventory().then((m) => ({ default: m.Inventory })));
 export const Players = lazy(() => loaders.accounts().then((m) => ({ default: m.Players })));
 export const PlayerPicker = lazy(() => loaders.accounts().then((m) => ({ default: m.PlayerPicker })));

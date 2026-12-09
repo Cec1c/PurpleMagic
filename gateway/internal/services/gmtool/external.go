@@ -155,10 +155,12 @@ func (s *Server) ExternalHandlerContext(serviceCtx context.Context, webRoot, pub
 			}
 		}
 		return externalPeerPayload{
-			status:      res.StatusCode,
-			contentType: res.Header.Get("Content-Type"),
-			requestID:   res.Header.Get("X-Request-ID"),
-			body:        raw,
+			replayed:       res.Header.Get("X-Idempotency-Replayed"),
+			idempotencyKey: res.Header.Get("Idempotency-Key"),
+			status:         res.StatusCode,
+			contentType:    res.Header.Get("Content-Type"),
+			requestID:      res.Header.Get("X-Request-ID"),
+			body:           raw,
 		}
 	}
 	return diagnostics.Wrap("external-gm", s.cfg.Logger, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -229,7 +231,7 @@ func (s *Server) ExternalHandlerContext(serviceCtx context.Context, webRoot, pub
 			s.externalHub(w, r, peer)
 			return
 		}
-		if localGMRoute(r.URL.Path) {
+		if localGMRoute(r.URL.Path) && !s.cfg.RemoteCatalog {
 			catalog.ServeHTTP(w, r)
 			return
 		}
@@ -238,6 +240,10 @@ func (s *Server) ExternalHandlerContext(serviceCtx context.Context, webRoot, pub
 			return
 		}
 		isWrite := r.Method == http.MethodPost
+		if isWrite && s.cfg.RemoteCatalog && len(r.Header.Values("Idempotency-Key")) > 1 {
+			v1Fail(w, r, 400, "invalid_idempotency_key", "幂等键只能传入一次", false)
+			return
+		}
 		if isWrite && !s.v1CheckWrite(w, r) {
 			return
 		}
@@ -334,6 +340,12 @@ func (s *Server) ExternalHandlerContext(serviceCtx context.Context, webRoot, pub
 		}
 		w.Header().Set("Content-Type", payload.contentType)
 		w.Header().Set("X-Request-ID", payload.requestID)
+		if payload.replayed != "" {
+			w.Header().Set("X-Idempotency-Replayed", payload.replayed)
+		}
+		if payload.idempotencyKey != "" {
+			w.Header().Set("Idempotency-Key", payload.idempotencyKey)
+		}
 		w.WriteHeader(payload.status)
 		done := diagnostics.Start(r.Context(), "response.write")
 		_, e = w.Write(raw)

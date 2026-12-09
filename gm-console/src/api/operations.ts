@@ -295,7 +295,7 @@ export async function prepareOperation(
     });
   } else if (command.kind === "growth") {
     if (!c || command.characterId !== c.id) throw new Error("角色已切换");
-    integer(command.level, 1, 90);
+    integer(command.level, 1, api.meta.maxLevel ?? 90);
     integer(command.sp, 0, 65535);
     integer(command.tp, 0, 65535);
     const r = api.meta.resources;
