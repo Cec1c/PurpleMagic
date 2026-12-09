@@ -55,11 +55,11 @@ func (s *Server) ManagementHandler(webRoot string) http.Handler {
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
 	if webRoot != "" {
-		mux.Handle("GET /console/", http.StripPrefix("/console/", http.FileServer(http.Dir(webRoot))))
+		mux.Handle("GET /console/", http.StripPrefix("/console/", newConsoleStaticHandler(webRoot)))
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" && r.Method == http.MethodGet {
-			http.Redirect(w, r, "/console/#players", http.StatusFound)
+			http.Redirect(w, r, "/console/#query", http.StatusFound)
 			return
 		}
 		http.NotFound(w, r)
@@ -67,7 +67,10 @@ func (s *Server) ManagementHandler(webRoot string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Cache-Control", "no-store")
+		isStaticConsole := strings.HasPrefix(r.URL.Path, "/console/") && (r.Method == http.MethodGet || r.Method == http.MethodHead)
+		if !isStaticConsole {
+			w.Header().Set("Cache-Control", "no-store")
+		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && !managementOriginAllowed(r) {
 			http.Error(w, "来源验证失败", http.StatusForbidden)
 			return

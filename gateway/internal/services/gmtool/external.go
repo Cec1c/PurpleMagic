@@ -88,25 +88,90 @@ func (s *Server) GatewayHandler(token, hash string) http.Handler {
 		}
 		api.ServeHTTP(w, r)
 	}))
-	return diagnostics.Wrap("game-gateway", s.cfg.Logger, servicehttp.Protect(token, hash, mux))
+	return diagnostics.Wrap("game-gateway", s.cfg.Logger, servicehttp.Protect(token, hash, gatewayGzipMiddleware(mux)))
+}
+
+func (s *Server) enrichCapabilitiesData(data map[string]any, csrfToken, peerHash string, queue *ExternalQueue) {
+	data["csrfToken"] = csrfToken
+	data["deployment"] = "external-gm-v1"
+	data["backgroundMail"] = queue != nil
+	data["backgroundBenefits"] = queue != nil
+	if peerHash != "" {
+		data["pvfChecksum"] = peerHash
+	}
+	if features, ok := data["features"].(map[string]any); ok {
+		features["pvf.mode"] = s.pvfModeControl() != nil
+		features["ipRanges.write"] = queue != nil && queue.ipRanges != nil && features["moderation.write"] == true
+	}
 }
 
 // ExternalHandler owns browser authentication, static catalog queries, and the
 // private peer identity. Only typed v1 routes reach the game-side gateway.
 func (s *Server) ExternalHandler(webRoot, publicOrigin string, peer *servicehttp.Client, queues ...*ExternalQueue) http.Handler {
+	return s.ExternalHandlerContext(context.Background(), webRoot, publicOrigin, peer, queues...)
+}
+
+// ExternalHandlerContext is like ExternalHandler, binding detached SWR background
+// refreshes to the caller-owned service lifecycle context.
+func (s *Server) ExternalHandlerContext(serviceCtx context.Context, webRoot, publicOrigin string, peer *servicehttp.Client, queues ...*ExternalQueue) http.Handler {
 	var queue *ExternalQueue
 	if len(queues) > 0 {
 		queue = queues[0]
 	}
 	base := s.ManagementHandler(webRoot)
 	catalog := s.v1Routes()
+	swr := newExternalReadCache(serviceCtx)
+	callPeer := func(ctx context.Context, method, requestURI string, body []byte, headers http.Header) externalPeerPayload {
+		res, e := peer.Do(ctx, method, requestURI, body, headers)
+		if e != nil {
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return externalPeerPayload{errStatus: statusClientClosedRequest, errCode: "request_canceled", errMsg: "请求已取消"}
+			}
+			diagnostics.Log(s.cfg.Logger, ctx, "gm-gateway-failed", e)
+			return externalPeerPayload{errStatus: 503, errCode: "gateway_unavailable", errMsg: "游戏网关连接暂不可用", errRetry: true}
+		}
+		defer res.Body.Close()
+		if res.Header.Get("X-PurpleMagic-Protocol") != servicehttp.Version || res.Header.Get("X-PVF-SHA256") != peer.Hash() {
+			diagnostics.Log(s.cfg.Logger, ctx, "gm-gateway-failed", &servicehttp.PeerError{Kind: "generation_mismatch", Status: res.StatusCode})
+			return externalPeerPayload{errStatus: 503, errCode: "gateway_generation", errMsg: "游戏网关与 PVF 代次不一致", errRetry: true}
+		}
+		readDone := diagnostics.Start(ctx, "peer.response_body")
+		raw, e := io.ReadAll(io.LimitReader(res.Body, servicehttp.MaxResponse+1))
+		if e != nil || len(raw) > servicehttp.MaxResponse {
+			kind := "response_read"
+			if len(raw) > servicehttp.MaxResponse {
+				kind = "response_limit"
+			}
+			err := &servicehttp.PeerError{Kind: kind, Status: res.StatusCode, Cause: e}
+			readDone(err)
+			diagnostics.Log(s.cfg.Logger, ctx, "gm-gateway-failed", err)
+			return externalPeerPayload{errStatus: 503, errCode: "gateway_response", errMsg: "游戏网关响应读取失败", errRetry: true}
+		}
+		readDone(nil)
+		if res.StatusCode >= 400 {
+			var envelope v1Envelope
+			if json.Unmarshal(raw, &envelope) == nil && envelope.Error != nil {
+				diagnostics.Code(ctx, envelope.Error.Code)
+			}
+		}
+		return externalPeerPayload{
+			status:      res.StatusCode,
+			contentType: res.Header.Get("Content-Type"),
+			requestID:   res.Header.Get("X-Request-ID"),
+			body:        raw,
+		}
+	}
 	return diagnostics.Wrap("external-gm", s.cfg.Logger, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
+		isStaticConsole := strings.HasPrefix(r.URL.Path, "/console/") && (r.Method == http.MethodGet || r.Method == http.MethodHead)
+		if !isStaticConsole {
+			w.Header().Set("Cache-Control", "no-store")
+		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		// This listener is loopback-only behind the configured HTTPS origin.
 		if publicOrigin != "" {
 			if origin := r.Header.Get("Origin"); origin != "" && origin != publicOrigin {
+				w.Header().Set("Cache-Control", "no-store")
 				http.Error(w, "来源验证失败", 403)
 				return
 			}
@@ -114,6 +179,36 @@ func (s *Server) ExternalHandler(webRoot, publicOrigin string, peer *servicehttp
 				r = r.Clone(r.Context())
 				r.TLS = &tls.ConnectionState{}
 			}
+		}
+		if r.Method == http.MethodPost && r.URL.Path == "/api/auth/login" {
+			if !managementOriginAllowed(r) {
+				http.Error(w, "来源验证失败", http.StatusForbidden)
+				return
+			}
+			token, ok := s.authenticateLogin(w, r)
+			if !ok {
+				return
+			}
+			reply := map[string]any{"authenticated": true}
+			if peer != nil {
+				capCtx, cancel := context.WithTimeout(diagnostics.New(r.Context()), 3*time.Second)
+				payload := callPeer(capCtx, http.MethodGet, "/api/v1/capabilities", nil, http.Header{})
+				cancel()
+				if payload.errStatus == 0 && payload.status == http.StatusOK {
+					var env map[string]any
+					if json.Unmarshal(payload.body, &env) == nil {
+						if data, ok := env["data"].(map[string]any); ok {
+							s.enrichCapabilitiesData(data, s.v1CSRFForToken(token), peer.Hash(), queue)
+							reply["capabilities"] = data
+							if hash := peer.Hash(); hash != "" {
+								reply["pvfChecksum"] = hash
+							}
+						}
+					}
+				}
+			}
+			writeOK(w, reply)
+			return
 		}
 		if !strings.HasPrefix(r.URL.Path, "/api/v1/") {
 			base.ServeHTTP(w, r)
@@ -142,8 +237,13 @@ func (s *Server) ExternalHandler(webRoot, publicOrigin string, peer *servicehttp
 			v1Fail(w, r, 405, "method_not_allowed", "此接口不支持该请求方法", false)
 			return
 		}
-		if r.Method == http.MethodPost && !s.v1CheckWrite(w, r) {
+		isWrite := r.Method == http.MethodPost
+		if isWrite && !s.v1CheckWrite(w, r) {
 			return
+		}
+		if isWrite {
+			swr.invalidateForMutation(r.URL.Path)
+			defer swr.invalidateForMutation(r.URL.Path)
 		}
 		if queue != nil && queue.HandleBenefitReconciliation(w, r) {
 			return
@@ -157,6 +257,30 @@ func (s *Server) ExternalHandler(webRoot, publicOrigin string, peer *servicehttp
 		if queue != nil && strings.HasPrefix(r.URL.Path, "/api/v1/tasks/") && queue.Handle(w, r) {
 			return
 		}
+		if r.Method == http.MethodGet {
+			swrURL, freshParam := stripFreshQueryParam(r.URL)
+			forceFresh := r.Header.Get("X-GM-Refresh") == "1" || freshParam
+			requestURI := swrURL.RequestURI()
+			headersClone := r.Header.Clone()
+			if payload, cacheState, matched := swr.fetch(r.Context(), peer.Hash(), swrURL, forceFresh, func(bgCtx context.Context) externalPeerPayload {
+				return callPeer(bgCtx, http.MethodGet, requestURI, nil, headersClone)
+			}); matched {
+				if payload.errStatus != 0 {
+					v1Fail(w, r, payload.errStatus, payload.errCode, payload.errMsg, payload.errRetry)
+					return
+				}
+				w.Header().Set("Content-Type", payload.contentType)
+				w.Header().Set("X-GM-Cache", cacheState)
+				if payload.requestID != "" && (cacheState == "miss" || cacheState == "bypass") {
+					w.Header().Set("X-Request-ID", payload.requestID)
+				}
+				w.WriteHeader(payload.status)
+				done := diagnostics.Start(r.Context(), "response.write")
+				_, e := w.Write(payload.body)
+				done(e)
+				return
+			}
+		}
 		raw, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 		if e != nil {
 			v1Fail(w, r, 413, "body_too_large", "请求内容过大", false)
@@ -169,50 +293,20 @@ func (s *Server) ExternalHandler(webRoot, publicOrigin string, peer *servicehttp
 				taskSchedule = queue.Status(id)
 			}
 		}
-		res, e := peer.Do(r.Context(), r.Method, r.URL.RequestURI(), raw, r.Header)
-		if e != nil {
-			if errors.Is(r.Context().Err(), context.Canceled) {
-				v1Fail(w, r, statusClientClosedRequest, "request_canceled", "请求已取消", false)
-				return
-			}
-			diagnostics.Log(s.cfg.Logger, r.Context(), "gm-gateway-failed", e)
-			v1Fail(w, r, 503, "gateway_unavailable", "游戏网关连接暂不可用", true)
+		payload := callPeer(r.Context(), r.Method, r.URL.RequestURI(), raw, r.Header)
+		if payload.errStatus != 0 {
+			v1Fail(w, r, payload.errStatus, payload.errCode, payload.errMsg, payload.errRetry)
 			return
 		}
-		defer res.Body.Close()
-		if res.Header.Get("X-PurpleMagic-Protocol") != servicehttp.Version || res.Header.Get("X-PVF-SHA256") != peer.Hash() {
-			diagnostics.Log(s.cfg.Logger, r.Context(), "gm-gateway-failed", &servicehttp.PeerError{Kind: "generation_mismatch", Status: res.StatusCode})
-			v1Fail(w, r, 503, "gateway_generation", "游戏网关与 PVF 代次不一致", true)
-			return
-		}
-		readDone := diagnostics.Start(r.Context(), "peer.response_body")
-		raw, e = io.ReadAll(io.LimitReader(res.Body, servicehttp.MaxResponse+1))
-		if e != nil || len(raw) > servicehttp.MaxResponse {
-			kind := "response_read"
-			if len(raw) > servicehttp.MaxResponse {
-				kind = "response_limit"
-			}
-			err := &servicehttp.PeerError{Kind: kind, Status: res.StatusCode, Cause: e}
-			readDone(err)
-			diagnostics.Log(s.cfg.Logger, r.Context(), "gm-gateway-failed", err)
-			v1Fail(w, r, 503, "gateway_response", "游戏网关响应读取失败", true)
-			return
-		}
-		readDone(nil)
-		if res.StatusCode >= 400 {
-			var envelope v1Envelope
-			if json.Unmarshal(raw, &envelope) == nil && envelope.Error != nil {
-				diagnostics.Code(r.Context(), envelope.Error.Code)
-			}
-		}
-		if queue != nil && r.Method == http.MethodPost && res.StatusCode >= 200 && res.StatusCode < 300 &&
+		raw = payload.body
+		if queue != nil && r.Method == http.MethodPost && payload.status >= 200 && payload.status < 300 &&
 			(strings.HasPrefix(r.URL.Path, "/api/v1/benefits/") || r.URL.Path == "/api/v1/benefits") &&
 			!strings.HasSuffix(r.URL.Path, "/pvf-preview") && !strings.HasSuffix(r.URL.Path, "/preview") {
 			if err := queue.RequestBenefitReconciliation(); err != nil {
 				diagnostics.Log(s.cfg.Logger, r.Context(), "benefit-reconciliation-request-failed", err)
 			}
 		}
-		if r.URL.Path == "/api/v1/capabilities" && res.StatusCode == 200 {
+		if r.URL.Path == "/api/v1/capabilities" && payload.status == 200 {
 			var v map[string]any
 			if json.Unmarshal(raw, &v) != nil {
 				v1Fail(w, r, 503, "gateway_response", "游戏网关响应读取失败", true)
@@ -223,17 +317,10 @@ func (s *Server) ExternalHandler(webRoot, publicOrigin string, peer *servicehttp
 				v1Fail(w, r, 503, "gateway_response", "游戏网关响应读取失败", true)
 				return
 			}
-			data["csrfToken"] = s.v1CSRF(r)
-			data["deployment"] = "external-gm-v1"
-			data["backgroundMail"] = queue != nil
-			data["backgroundBenefits"] = queue != nil
-			if features, ok := data["features"].(map[string]any); ok {
-				features["pvf.mode"] = s.pvfModeControl() != nil
-				features["ipRanges.write"] = queue != nil && queue.ipRanges != nil && features["moderation.write"] == true
-			}
+			s.enrichCapabilitiesData(data, s.v1CSRF(r), peer.Hash(), queue)
 			raw, _ = json.Marshal(v)
 		}
-		if queue != nil && res.StatusCode == 200 && r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/tasks/") {
+		if queue != nil && payload.status == 200 && r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/tasks/") {
 			id := strings.TrimPrefix(r.URL.Path, "/api/v1/tasks/")
 			if queueID(id) {
 				var v map[string]any
@@ -245,9 +332,9 @@ func (s *Server) ExternalHandler(webRoot, publicOrigin string, peer *servicehttp
 				}
 			}
 		}
-		w.Header().Set("Content-Type", res.Header.Get("Content-Type"))
-		w.Header().Set("X-Request-ID", res.Header.Get("X-Request-ID"))
-		w.WriteHeader(res.StatusCode)
+		w.Header().Set("Content-Type", payload.contentType)
+		w.Header().Set("X-Request-ID", payload.requestID)
+		w.WriteHeader(payload.status)
 		done := diagnostics.Start(r.Context(), "response.write")
 		_, e = w.Write(raw)
 		done(e)

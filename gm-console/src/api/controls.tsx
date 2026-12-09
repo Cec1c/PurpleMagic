@@ -36,7 +36,7 @@ export function LoginPanel() {
       }}
     >
       <div className="auth-brand">
-        <span className="auth-mark"><img src="./brand/witch.png" alt="" width="56" height="56" /></span>
+        <span className="auth-mark"><img src="./brand/witch-112.webp" alt="" width="56" height="56" /></span>
         <h1>Purple<span>Magic</span></h1>
         <p>阿拉德 · GM 工作台</p>
       </div>
@@ -334,18 +334,32 @@ export function TaskDetail({
     if (!campaignId || !api.meta.features.backgroundBenefits) return;
     const controller = new AbortController();
     let polling = false;
+    let lastPollAt = 0;
     const poll = async () => {
       if (polling) return;
       polling = true;
       try {
         const r = await api.http.get(`/api/v1/benefits/${segment(campaignId)}/redelivery`, controller.signal);
-        if (!controller.signal.aborted) { setRedelivery(r.data); setRedeliveryError(""); }
+        if (!controller.signal.aborted) { setRedelivery(r.data); setRedeliveryError(""); lastPollAt = Date.now(); }
       } catch (e) { if (!controller.signal.aborted) setRedeliveryError((e as Error).message); }
       finally { polling = false; }
     };
     void poll();
-    const timer = setInterval(() => void poll(), 2000);
-    return () => { clearInterval(timer); controller.abort(); };
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void poll();
+    }, 2000);
+    const onVisible = () => {
+      if (typeof document !== "undefined" && !document.hidden && Date.now() - lastPollAt >= 2000) {
+        void poll();
+      }
+    };
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisible);
+      controller.abort();
+    };
   }, [campaignId]);
   useEffect(() => {
     if (priorRedelivery.current?.status === "active" && redelivery && redelivery.status !== "active") void read();

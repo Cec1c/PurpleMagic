@@ -48,22 +48,22 @@ type loginRequest struct {
 	Remember bool   `json:"remember"`
 }
 
-func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+func (s *Server) authenticateLogin(w http.ResponseWriter, r *http.Request) (string, bool) {
 	body, ok := decodeBody[loginRequest](w, r)
 	if !ok {
-		return
+		return "", false
 	}
 	ip := clientIP(r)
 	if !s.allowLogin(ip) {
 		writeFailure(w, "Token 尝试过于频繁，请稍后再试")
-		return
+		return "", false
 	}
 	expected := sha256Sum(s.cfg.Password)
 	if s.cfg.LoginKeySHA256 != "" {
 		raw, err := hex.DecodeString(s.cfg.LoginKeySHA256)
 		if err != nil || len(raw) != len(expected) {
 			writeFailure(w, "登录配置不可用")
-			return
+			return "", false
 		}
 		copy(expected[:], raw)
 	}
@@ -71,7 +71,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !equalHash(expected, provided) {
 		s.recordLoginFailure(ip)
 		writeFailure(w, "Token 无效，请检查后重试")
-		return
+		return "", false
 	}
 	var token string
 	var err error
@@ -85,7 +85,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		writeFailure(w, "会话创建失败。")
-		return
+		return "", false
 	}
 	s.clearLoginFailures(ip)
 	http.SetCookie(w, &http.Cookie{
@@ -98,6 +98,13 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   int(ttl / time.Second),
 		Expires:  expires,
 	})
+	return token, true
+}
+
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.authenticateLogin(w, r); !ok {
+		return
+	}
 	writeOK(w, map[string]any{"authenticated": true})
 }
 

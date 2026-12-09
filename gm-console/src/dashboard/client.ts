@@ -6,6 +6,9 @@ import {
   type NewsItem,
 } from "./model";
 
+const NEWS_TTL_MS = 60_000;
+const NEWS_PERSIST_MAX_AGE_MS = 15 * 60_000;
+
 export type DashboardResult = {
   snapshot?: DashboardSnapshot;
   news?: NewsItem[];
@@ -14,18 +17,47 @@ export type DashboardResult = {
 /** One bounded request per data source. No directory or clear-history pagination. */
 export class DashboardClient {
   private supported: boolean | undefined;
+  private cachedNews: { items: NewsItem[]; at: number } | undefined;
   constructor(
     private http: HttpClient,
     private fetcher: typeof fetch = (...args) => fetch(...args),
   ) {}
-  async load(signal: AbortSignal): Promise<DashboardResult> {
+  peek(): DashboardResult {
+    const result: DashboardResult = { failures: [] };
+    const cachedDash = this.http.peek<unknown>("/api/v1/dashboard");
+    const parsedDash = cachedDash ? parseSnapshot(cachedDash.data) : undefined;
+    if (parsedDash) result.snapshot = parsedDash;
+    const cachedPresence = this.http.peek<any>("/api/v1/presence");
+    if (
+      cachedPresence?.data?.complete === true &&
+      Array.isArray(cachedPresence.data.characterIds) &&
+      cachedPresence.data.characterIds.every((v: unknown) => typeof v === "string") &&
+      Number.isFinite(Date.parse(cachedPresence.data.observedAt))
+    ) {
+      result.snapshot ??= {
+        observedAt: cachedPresence.data.observedAt,
+        timezone: "Asia/Shanghai",
+        metrics: {},
+      };
+      result.snapshot.metrics.online = new Set(cachedPresence.data.characterIds).size;
+    }
+    const persistedNews =
+      this.cachedNews?.items ??
+      this.http.persistent.peekAux<NewsItem[]>("launcher-news", NEWS_PERSIST_MAX_AGE_MS);
+    if (Array.isArray(persistedNews)) result.news = persistedNews;
+    return result;
+  }
+  async load(signal: AbortSignal, options?: { fresh?: boolean }): Promise<DashboardResult> {
+    const fresh = !!options?.fresh;
     const result: DashboardResult = { failures: [] };
     let online: { count: number; at: string } | undefined;
     await Promise.all([
       (async () => {
         if (this.supported === false) return;
         try {
-          const { data } = await this.http.get("/api/v1/dashboard", signal);
+          const { data } = fresh
+            ? await this.http.fresh("/api/v1/dashboard", signal)
+            : await this.http.get("/api/v1/dashboard", signal);
           const snapshot = parseSnapshot(data);
           if (!snapshot) throw new Error("统计格式无效");
           this.supported = true;
@@ -40,7 +72,9 @@ export class DashboardClient {
       })(),
       (async () => {
         try {
-          const { data } = await this.http.get("/api/v1/presence", signal);
+          const { data } = fresh
+            ? await this.http.fresh("/api/v1/presence", signal)
+            : await this.http.get("/api/v1/presence", signal);
           if (
             data?.complete !== true ||
             !Array.isArray(data.characterIds) ||
@@ -61,6 +95,10 @@ export class DashboardClient {
         }
       })(),
       (async () => {
+        if (!fresh && this.cachedNews && Date.now() - this.cachedNews.at < NEWS_TTL_MS) {
+          result.news = this.cachedNews.items;
+          return;
+        }
         try {
           // Display-only HTTPS publication; no release/profile fields are retained.
           const response = await this.fetcher("/launcher/v2/bootstrap.json", {
@@ -85,6 +123,8 @@ export class DashboardClient {
             throw new Error("公告格式无效");
           result.news = latestNews(payload.news);
           if (!result.news) throw new Error("公告格式无效");
+          this.cachedNews = { items: result.news, at: Date.now() };
+          this.http.persistent.putAux("launcher-news", result.news, NEWS_PERSIST_MAX_AGE_MS, ["news"]);
         } catch (e) {
           if (!signal.aborted) result.failures.push("公告");
         }
