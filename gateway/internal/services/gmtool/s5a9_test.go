@@ -153,6 +153,7 @@ func TestS5A9MalformedReadsAreNotEmptySuccess(t *testing.T) {
 
 func TestS5A9MutationsNoBanCASAndStableBodies(t *testing.T) {
 	var calls []string
+	var kicks []s5Object
 	p, _ := s5TestProvider(t, func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		var b s5Object
@@ -166,6 +167,9 @@ func TestS5A9MutationsNoBanCASAndStableBodies(t *testing.T) {
 			t.Error("single-target ban must omit CAS")
 		}
 		calls = append(calls, r.URL.Path+string(raw))
+		if r.URL.Path == "/api/kick" {
+			kicks = append(kicks, b)
+		}
 		s5TestJSON(w, s5Object{"ok": true, "data": s5Object{"action": b["action"], "target": b["target"]}})
 	})
 	for _, tc := range []struct {
@@ -177,16 +181,23 @@ func TestS5A9MutationsNoBanCASAndStableBodies(t *testing.T) {
 		{"/api/v1/accounts/alpha/password", s5Object{"password": "fixture-new-password", "revision": 2, "confirm": true}},
 		{"/api/v1/accounts/alpha/disconnect", s5Object{"confirm": true}},
 		{"/api/v1/accounts/alpha/kick", s5Object{"confirm": true}},
+		{"/api/v1/accounts/alpha/kick", s5Object{"name": "Hero", "confirm": true}},
 		{"/api/v1/broadcast", s5Object{"style": "both", "message": "fixture", "confirm": true}},
 		{"/api/v1/notice", s5Object{"text": "fixture", "confirm": true}},
 	} {
 		s5TestData(t, s5TestRequest(t, p, "POST", tc.path, tc.body, "fixture-operation"))
 	}
-	if len(calls) != 7 {
+	if len(calls) != 8 || len(kicks) != 2 {
 		t.Fatal(calls)
 	}
+	if _, hasName := kicks[0]["name"]; hasName {
+		t.Fatal("account-wide kick must omit name", kicks[0])
+	}
+	if kicks[1]["name"] != "Hero" || kicks[1]["account"] != "alpha" {
+		t.Fatal("character kick target was not preserved", kicks[1])
+	}
 	w := s5TestRequest(t, p, "POST", "/api/v1/security/bans", s5Object{"kind": "account", "target": "alpha", "action": "ban", "expectedRevision": 0, "confirm": true}, "fixture-operation")
-	if w.Code != 400 || len(calls) != 7 {
+	if w.Code != 400 || len(calls) != 8 {
 		t.Fatal("CAS was forwarded")
 	}
 }

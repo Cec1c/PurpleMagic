@@ -127,7 +127,11 @@ func (p *S5A9Provider) write(w http.ResponseWriter, r *http.Request, meta s5Obje
 			if !b.Confirm {
 				return nil, s5Bad("请确认下线操作")
 			}
-			return send("/api/"+parts[4], s5Object{"account": parts[3], "name": b.Name, "confirm": true})
+			body := s5Object{"account": parts[3], "confirm": true}
+			if b.Name != "" {
+				body["name"] = b.Name
+			}
+			return send("/api/"+parts[4], body)
 		}
 	}
 	if len(parts) == 3 && cap["broadcast"] == true {
