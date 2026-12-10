@@ -2024,3 +2024,14 @@ td strong {
     animation: none !important;
   }
 }
+
+/* Native management panels share the console fields and orchid surfaces. */
+.s5a9-page { display: grid; gap: 20px; min-width: 0; }
+.s5a9-page .content-panel { min-width: 0; }
+.s5a9-page .field-grid { align-items: end; }
+.s5a9-page .form-footer { flex-wrap: wrap; }
+.s5a9-page .table-scroll { overflow-x: auto; }
+.s5a9-page p { overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .s5a9-page .field-grid { grid-template-columns: minmax(0, 1fr); }
+}

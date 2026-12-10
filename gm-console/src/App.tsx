@@ -43,6 +43,7 @@ import {
 } from "./ui";
 import {
   AccountManagerModal,
+  S5A9Page,
   Inventory,
   Dashboard,
   Players,
@@ -181,6 +182,7 @@ export function App() {
       target: string;
     } | null>(null);
   const live = useMemo(() => (demo ? null : new ConsoleAPI(setState)), []);
+  const s5a9 = state.api?.gameLine === "s5a9";
   const character = state.characters.find((c) => c.id === characterId) ||
       (demo ? state.characters[0] : undefined) || {
         id: "",
@@ -193,7 +195,13 @@ export function App() {
         sp: NaN,
         tp: NaN,
       },
-    nav = navigation.find((n) => n.id === section)!;
+    baseNav = navigation.find((n) => n.id === section)!;
+  const nativeNav: Partial<Record<Section, { label: string; title: string; sub: string }>> = {
+    quests: { label: "任务", title: "任务词典", sub: "查询全局任务定义与等级要求。" },
+    gm: { label: "GM", title: "GM 管理", sub: "管理账号、运行态封禁与操作审计。" },
+    settings: { label: "游戏公告与广播", title: "游戏公告与广播", sub: "向在线玩家发送系统公告、聊天或弹窗。" },
+  };
+  const nav = { ...baseNav, ...(s5a9 ? nativeNav[section] : {}) };
   useEffect(() => {
     document.title = "PurpleMagic · GM 工作台";
     const onHash = () => { live?.navigate(readSection()); setSection(readSection()); };
@@ -238,7 +246,7 @@ export function App() {
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = preferences.theme;
-    root.dataset.line = "90";
+    root.dataset.line = String(state.api?.maxLevel ?? 90);
     root.dataset.background = preferences.background ? "on" : "off";
     root.dataset.density = preferences.compact ? "compact" : "normal";
     root.style.setProperty(
@@ -247,7 +255,7 @@ export function App() {
     );
     root.style.setProperty("--blur-glass", `${preferences.blur}px`);
     localStorage.setItem(preferenceKey, JSON.stringify(preferences));
-  }, [preferences]);
+  }, [preferences, state.api?.maxLevel]);
   useEffect(() => {
     if (!live) return;
     live.onToast = (text) => setToast({ text, error: false });
@@ -424,7 +432,7 @@ export function App() {
           </a>
           <div className="sidebar-label">玩家管理</div>
           <nav aria-label="主要功能">
-            {navigation.filter((n) => n.id !== "settings" && n.id !== "system").map((n) => (
+            {navigation.filter((n) => n.id !== "settings" && n.id !== "system" && (!s5a9 || !["inventory", "activities", "benefits", "anti-cheat"].includes(n.id))).map((n) => (
               <a
                 href={`#${n.id}`}
                 aria-current={section === n.id ? "page" : undefined}
@@ -452,9 +460,9 @@ export function App() {
               onClick={() => go("settings")}
             >
               <Megaphone size={18} />
-              公告与下载源
+              {s5a9 ? "游戏公告与广播" : "公告与下载源"}
             </a>
-            <a
+            {!s5a9 && <a
               href="#system"
               className={section === "system" ? "active" : ""}
               aria-current={section === "system" ? "page" : undefined}
@@ -463,7 +471,7 @@ export function App() {
               onClick={() => go("system")}
             >
               <Settings2 size={18} />系统设置
-            </a>
+            </a>}
           </nav>
           <div className="sidebar-bottom">
             <div className="source-state">
@@ -693,6 +701,7 @@ export function App() {
               {live && !state.api?.authenticated ? (
                 <LoginPanel />
               ) : live &&
+                !s5a9 &&
                 !live.current &&
                 !["query", "accounts", "settings", "system", "quests", "mail", "benefits", "activities", "anti-cheat"].includes(section) ? (
                 <div className="glass content-panel empty-character-panel">
@@ -742,7 +751,9 @@ export function App() {
                       </div>
                     }
                   >
-                    {section === "inventory" ? (
+                    {s5a9 && section !== "accounts" ? (
+                      <S5A9Page {...props} section={section} />
+                    ) : section === "inventory" ? (
                       <Inventory {...props} />
                     ) : section === "query" ? (
                       <Dashboard {...props} />

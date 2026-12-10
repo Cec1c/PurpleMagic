@@ -8,6 +8,8 @@ export type Envelope<T> = {
   error?: { code: string; message: string; retryable: boolean };
 };
 export type CapabilitiesPayload = {
+	gameLine?: string;
+	maxLevel?: number;
   features: Record<string, boolean>;
   csrfToken: string;
   pvfChecksum?: string;

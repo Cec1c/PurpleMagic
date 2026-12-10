@@ -457,7 +457,8 @@ export function Players(props: PageProps & { accountMode?: boolean }) {
         />
         <select
           aria-label="在线状态"
-          value={online}
+          disabled={state.api?.gameLine === "s5a9"}
+          value={state.api?.gameLine === "s5a9" ? "all" : online}
           onChange={(e) => {
             setOnline(e.target.value);
             if (e.target.value !== "all") setMode("characters");

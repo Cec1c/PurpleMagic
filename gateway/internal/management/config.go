@@ -11,12 +11,16 @@ import (
 
 	"dnf90.local/gateway/internal/modules/dnf/adminapi"
 	"dnf90.local/gateway/internal/servicehttp"
+	"dnf90.local/gateway/internal/services/gmtool"
 	"github.com/go-sql-driver/mysql"
 )
 
 // Config belongs to GM, not to game instance generation. Secrets stay in a
 // protected config file. No field is echoed by the command or HTTP status.
 type Config struct {
+	Backend          string              `json:"backend,omitempty"`
+	S5A9AdminURL     string              `json:"s5a9AdminUrl,omitempty"`
+	S5A9AdminToken   string              `json:"s5a9AdminToken,omitempty"`
 	Catalog          *servicehttp.Config `json:"catalog,omitempty"`
 	ServiceToken     string              `json:"serviceToken,omitempty"`
 	Listen           string              `json:"listen"`
@@ -58,6 +62,12 @@ func (c Config) Validate() error {
 	ip := net.ParseIP(host)
 	if err != nil || ip == nil || (!ip.IsLoopback() && !ip.IsPrivate()) {
 		return errors.New("GM listener must use an explicit private or loopback IP")
+	}
+	if c.Backend == "s5a9" {
+		return c.S5A9Config().Validate()
+	}
+	if c.Backend != "" && c.Backend != "s5a3" {
+		return errors.New("unsupported management backend")
 	}
 	if c.LoginKeySHA256 != "" && (!regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(c.LoginKeySHA256) || c.Password != "") {
 		return errors.New("configure exactly one valid management credential")
@@ -103,6 +113,10 @@ func (c Config) Validate() error {
 		return errors.New("service token requires external catalog")
 	}
 	return nil
+}
+
+func (c Config) S5A9Config() gmtool.S5A9Config {
+	return gmtool.S5A9Config{URL: c.S5A9AdminURL, Token: c.S5A9AdminToken, ServiceToken: c.ServiceToken, PVFSHA256: c.PVFSHA256}
 }
 
 func (c Config) scanInterval() time.Duration { return time.Duration(c.ScanSeconds) * time.Second }

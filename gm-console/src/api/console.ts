@@ -1,4 +1,5 @@
 import { isDirectCommand } from "../domain";
+import { backendMetadata } from "./backend";
 import type {
   Account,
   Character,
@@ -59,7 +60,7 @@ export function characterDTO(v: DTO, previous?: Character): Character {
     growType: v.growType,
     level: v.level,
     online: previous?.online ?? null,
-    gold: previous?.gold ?? NaN,
+    gold: v.gold != null ? safeNumber(v.gold) : previous?.gold ?? NaN,
     sp: previous?.sp ?? NaN,
     tp: previous?.tp ?? NaN,
   };
@@ -261,6 +262,7 @@ export class ConsoleAPI {
   async boot() {
     try {
       const cap = await this.http.capabilities();
+	  Object.assign(this.meta, backendMetadata(cap));
       this.meta.features = {
         ...cap.features,
         backgroundMail: !!cap.backgroundMail,
@@ -302,6 +304,7 @@ export class ConsoleAPI {
   }
   async login(key: string, remember = true) {
     const cap = await this.http.login(key, remember);
+	Object.assign(this.meta, backendMetadata(cap));
     this.meta.features = {
       ...cap.features,
       backgroundMail: !!cap.backgroundMail,
@@ -338,6 +341,7 @@ export class ConsoleAPI {
     try {
       if (typeof sessionStorage !== "undefined") {
         sessionStorage.removeItem("purplemagic-character-context-v1");
+		 sessionStorage.removeItem("purplemagic-s5a9-operation-v1");
       }
     } catch {}
     this.restoredCharacterId = "";
@@ -500,6 +504,7 @@ export class ConsoleAPI {
     accountId = "",
     online = "all",
   ) {
+	if (this.meta.gameLine === "s5a9") online = "all";
     const signal = this.signal("directory");
     const old = this.meta.directory;
     const cursor =
@@ -1049,6 +1054,10 @@ export class ConsoleAPI {
     this.publish();
     if (!this.meta.authenticated) return;
     if (refresh) this.http.clearCache();
+	if (this.meta.gameLine === "s5a9") {
+	  if (refresh) { this.meta.resources.nativeRefresh = { revision: Number(this.meta.resources.nativeRefresh?.revision || 0) + 1 }; this.publish(); }
+	  return;
+	}
     if (refresh && section === "inventory")
       await this.inventory(this.meta.inventory.tab as InventoryTab);
     else if (refresh && section === "mail")

@@ -18,6 +18,9 @@ export type AccountPanelState = {
   adventureName?: DTO;
 };
 export type LiveData = {
+	gameLine?: "s5a3" | "s5a9";
+	maxLevel?: number;
+	pvfChecksum?: string;
   authenticated: boolean;
   authReady: boolean;
   features: Record<string, boolean>;

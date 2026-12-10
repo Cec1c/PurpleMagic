@@ -37,6 +37,11 @@ func (p externalSWRPolicy) timeout() time.Duration {
 
 func matchExternalSWRPolicy(u *url.URL) (externalSWRPolicy, bool) {
 	p := u.Path
+	// Local catalogs are intercepted before this cache. Remote definitions use
+	// the same pinned PVF generation as the authenticated service link.
+	if staticCatalogRoute(p) {
+		return externalSWRPolicy{softTTL: 5 * time.Minute, hardTTL: time.Hour, tags: []string{"catalog"}}, true
+	}
 	switch p {
 	case "/api/v1/dashboard":
 		if u.RawQuery != "" {
@@ -145,14 +150,15 @@ func canonicalSWRKey(peerHash string, u *url.URL) string {
 }
 
 type externalPeerPayload struct {
-	status      int
-	contentType string
-	requestID   string
-	body        []byte
-	errCode     string
-	errMsg      string
-	errRetry    bool
-	errStatus   int
+	replayed, idempotencyKey string
+	status                   int
+	contentType              string
+	requestID                string
+	body                     []byte
+	errCode                  string
+	errMsg                   string
+	errRetry                 bool
+	errStatus                int
 }
 
 type externalSWREntry struct {

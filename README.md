@@ -20,6 +20,8 @@ One source repository with independently built components, from player login and
 
 </div>
 
+The optional [S5A9 GM backend](docs/GM_S5A9.md) connects PlayerGateway to the game's private JSON management API. It provides Lv95 metadata, remote item/quest catalogs and the GM MVP; the default S5A3 backend keeps its existing behavior.
+
 > [!TIP]
 > **New here? Start with [大肥鱼也能看懂的使用指南](docs/BIG_FISH_GUIDE.zh-CN.md) (Chinese).** Solo, LAN and internet play use the same services and require a Docker environment for this deployment recipe. The guide covers addresses, certificates, startup, Token login, launcher builds, item delivery and automatic benefits.
 
