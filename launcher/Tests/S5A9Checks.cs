@@ -30,11 +30,19 @@ internal static class S5A9Checks
         reject(()=>ChannelProbe.DirectoryPorts(packet,"127.0.0.1",301,null,spec), "95 directory identity still pinned");
         var profile = new PlayerProfile("https://localhost", new('a',64), "", "", "127.0.0.1",23100,new('b',64),new('c',64),"") { ServerProfile="s5a9" };
         profile.ValidateClientProfile();
+        var local = profile with { ApiUrl="", CertificateSha256="", UpdatePublicKey="", ChannelServerId=2 };
+        local.ValidateClientProfile();
+        check(local.IsLocalDirect && !profile.IsLocalDirect, "95 local direct requires absent update origin");
+        foreach (var bad in new[]{ local with { GameHost="192.0.2.1" }, local with { GameHost="127.0.0.2" },
+            local with { GameHost="localhost" }, local with { ServerProfile="s5a3" },
+            local with { RegistrationUrl="https://localhost/api/register" } })
+            reject(bad.ValidateClientProfile, "only 95 exact loopback without registration may omit update origin");
         reject(()=> (profile with { RegistrationUrl="http://localhost/api/register" }).ValidateClientProfile(), "95 registration requires TLS");
         reject(()=> (profile with { RegistrationUrl="https://localhost/api/register?password=x" }).ValidateClientProfile(), "95 registration URL forbids query credentials");
         reject(()=> (profile with { ChannelHistory=new(936,"eA==") }).ValidateClientProfile(), "95 rejects 90 history strategy");
         reject(()=> (profile with { EnableQQBinding=true }).ValidateClientProfile(), "95 rejects ticket account policies");
         await Probe(profile,check);
+        await Probe(local,check);
         await Registration(profile,check);
     }
 

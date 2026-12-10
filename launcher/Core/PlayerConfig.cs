@@ -12,9 +12,13 @@ public sealed record PlayerProfile(string ApiUrl, string CertificateSha256, stri
     public string RegistrationCertificateSha256 { get; init; } = "";
     [System.Text.Json.Serialization.JsonIgnore]
     public ClientProfileSpec ClientSpec => ClientProfileSpec.Resolve(ServerProfile);
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsLocalDirect => ClientSpec.IsS5A9 && string.IsNullOrEmpty(ApiUrl);
     public void ValidateClientProfile()
     {
         var spec = ClientSpec;
+        if (string.IsNullOrEmpty(ApiUrl) && (!IsLocalDirect || GameHost != "127.0.0.1" || !string.IsNullOrEmpty(RegistrationUrl)))
+            throw new InvalidDataException("仅 s5a9 本机直连模式可省略更新入口，游戏地址须为 127.0.0.1 且不配置注册入口。");
         if (spec.IsS5A9 && (ChannelHistory is not null || AntiCheat is { Enabled: true } || EnableQQBinding || RequireQQBinding))
             throw new InvalidDataException("s5a9 不支持此账号或客户端兼容策略。");
         if (!string.IsNullOrEmpty(RegistrationUrl))
@@ -102,6 +106,7 @@ public static class GameContract
             await using var stream = File.OpenRead(path);
             if (stream.Length == 0)
                 throw new InvalidDataException($"核心文件 {file} 为 0 字节，文件未下载完成或已损坏，请重新检查更新；若安全软件有隔离记录，请核对官方文件来源。");
+            if (profile.IsLocalDirect && string.IsNullOrEmpty(expected)) continue;
             var actual = Convert.ToHexString(await SHA256.HashDataAsync(stream));
             if (!actual.Equals(expected, StringComparison.OrdinalIgnoreCase) &&
                 !(file == "DNF.exe" && !profile.ClientSpec.IsS5A9 && NativeGuildCompatibility.AcceptsDerivative(profile, actual)))

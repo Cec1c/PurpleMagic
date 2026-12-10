@@ -9,6 +9,7 @@ internal static class NetworkAndUdpCheck
         new("10_network","网卡 / VPN / 代理",_=>Task.FromResult(Adapters())),new("11_udp","UDP 连通与出口比对",t=>DoctorUdp.Check(c,t))];
     internal static async Task<DoctorCard> Https(DoctorContext c,CancellationToken token,HttpClient? transport=null)
     {
+        if (c.Profile.IsLocalDirect) return DoctorText.Skip("08_https","本机时间与官网 HTTPS","本机直连模式未配置远端更新源，无需检查官网 HTTPS。");
         try {
             using var api=new PlayerApi(c.Profile);
             using var response=await (transport??api.Http).GetAsync(c.Profile.ApiUrl.TrimEnd('/')+"/api/status",System.Net.Http.HttpCompletionOption.ResponseHeadersRead,token);
