@@ -129,7 +129,13 @@ class _PreviewHomeState extends State<PreviewHome> {
   final account = TextEditingController(),
       password = TextEditingController(),
       confirmation = TextEditingController();
-  int accountTab = 0;
+  int _accountTab = 0;
+  int get accountTab => (_accountTab == 1 && !model.registrationEnabled) ||
+          (_accountTab == 2 && !model.passwordChangeEnabled) ||
+          (_accountTab == 3 && !model.qqBindingEnabled)
+      ? 0
+      : _accountTab;
+  set accountTab(int value) => _accountTab = value;
   bool get registering => accountTab == 1;
   bool remember = true, submitting = false, securityBusy = false;
   int category = 0, featured = 0;
@@ -306,9 +312,9 @@ class _PreviewHomeState extends State<PreviewHome> {
                 borderRadius: BorderRadius.circular(22),
                 border: Border.all(color: const Color(0x20ffffff)),
               ),
-              child: const Text(
-                '90 级  ·  阿拉德冒险',
-                style: TextStyle(
+              child: Text(
+                '${model.serverProfile == 's5a9' ? '95' : '90'} 级  ·  阿拉德冒险',
+                style: const TextStyle(
                   fontSize: 11,
                   color: Color(0xffe5ddef),
                   letterSpacing: 1.5,
@@ -659,7 +665,7 @@ class _PreviewHomeState extends State<PreviewHome> {
                   compact: true,
                 ),
               ),
-              Expanded(
+              if (model.registrationEnabled) Expanded(
                 child: _tab(
                   '账号注册',
                   accountTab == 1,
@@ -667,7 +673,7 @@ class _PreviewHomeState extends State<PreviewHome> {
                   compact: true,
                 ),
               ),
-              Expanded(
+              if (model.passwordChangeEnabled) Expanded(
                 child: _tab(
                   '修改密码',
                   accountTab == 2,
@@ -757,7 +763,7 @@ class _PreviewHomeState extends State<PreviewHome> {
                     ),
                   ),
                   const Spacer(),
-                  _link(
+                  if (model.registrationEnabled) _link(
                     registering ? '已有账号？去登录' : '还没有账号？注册',
                     () => _mode(!registering),
                   ),
@@ -1094,6 +1100,7 @@ class _PreviewHomeState extends State<PreviewHome> {
     child: Text(text, style: const TextStyle(fontSize: 10)),
   );
   void _mode(bool value) {
+    if (value && !model.registrationEnabled) return;
     if (!submitting && !securityBusy) {
       setState(() {
         accountTab = value ? 1 : 0;
@@ -1105,7 +1112,7 @@ class _PreviewHomeState extends State<PreviewHome> {
   }
 
   void _accountSecurity(bool changing) {
-    if (submitting || securityBusy || (!changing && !model.qqBindingEnabled)) {
+    if (submitting || securityBusy || (changing && !model.passwordChangeEnabled) || (!changing && !model.qqBindingEnabled)) {
       return;
     }
     setState(() {

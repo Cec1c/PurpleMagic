@@ -25,6 +25,9 @@ public sealed record State(string Phase, string Message, double Progress, long D
     public string ClientVersion { get; init; } = "";
     public string BuildFlavor => LauncherBuild.Flavor;
     public bool AntiCheatEnabled { get; init; }
+    public bool RegistrationEnabled { get; init; } = true;
+    public bool PasswordChangeEnabled { get; init; } = true;
+    public string ServerProfile { get; init; } = "s5a3";
     public bool QQBindingEnabled { get; init; }
     public bool RequireQQBinding { get; init; }
     public bool LegacySingleFileEntry { get; init; }
@@ -80,6 +83,10 @@ public static class Trust
         var b = JsonSerializer.Deserialize(raw, WireJson.Default.Bootstrap) ?? throw new InvalidDataException("发布清单无效。");
         if (b.Product != "DNF90-Flutter" || b.Format != 1 || b.Sequence < 1 || b.Profile is null || b.News is null || b.News.Length > 30)
             throw new InvalidDataException("发布产品、格式或序号无效。");
+        root.ValidateClientProfile(); b.Profile.ValidateClientProfile();
+        if (root.ClientSpec.Id != b.Profile.ClientSpec.Id || root.RegistrationUrl != b.Profile.RegistrationUrl ||
+            root.RegistrationCertificateSha256 != b.Profile.RegistrationCertificateSha256)
+            throw new InvalidDataException("客户端类型或注册入口发生不允许的变化。");
         // Download source changes never redirect account credentials or replace trust roots.
         if (b.Profile.ApiUrl.TrimEnd('/') != root.ApiUrl.TrimEnd('/') || b.Profile.UpdatePublicKey != root.UpdatePublicKey ||
             !Hash(b.Profile.CertificateSha256) || !Hash(b.Profile.ExeSha256) || !Hash(b.Profile.PvfSha256)) throw new InvalidDataException("账号入口或信任根发生不允许的变化。");
@@ -105,13 +112,11 @@ public static class Trust
             foreach (var file in c.Files)
             {
                 SafeFiles.ValidateRelative(file.Path);
-                var allowed = file.Path.Equals("DNF.exe", StringComparison.OrdinalIgnoreCase) || file.Path.Equals("Script.pvf", StringComparison.OrdinalIgnoreCase) ||
-                    file.Path.Equals("dstr.dat", StringComparison.OrdinalIgnoreCase) || file.Path.Equals("CombatPower.dll", StringComparison.OrdinalIgnoreCase) ||
-                    file.Path.Equals("DpsMeter.dll", StringComparison.OrdinalIgnoreCase) || (file.Path.StartsWith("ImagePacks2/", StringComparison.OrdinalIgnoreCase) && file.Path.EndsWith(".npk", StringComparison.OrdinalIgnoreCase));
+                var allowed = b.Profile.ClientSpec.AllowsContent(file.Path);
                 if (!allowed || !names.Add(file.Path) || !Hash(file.Sha256) || file.Length is < 0 or > 8L * 1024 * 1024 * 1024 || file.Compression is not ("" or "none" or "gzip")) throw new InvalidDataException("内容文件路径、大小或格式无效。");
                 if (file.Compression == "gzip" && (!Hash(file.BlobSha256) || file.BlobLength is < 1 or > 8L * 1024 * 1024 * 1024)) throw new InvalidDataException("压缩文件信息无效。");
             }
-            foreach (var (name, hash) in new[] { ("DNF.exe", b.Profile.ExeSha256), ("Script.pvf", b.Profile.PvfSha256) })
+            foreach (var (name, hash) in new[] { (b.Profile.ClientSpec.ExecutableName, b.Profile.ExeSha256), ("Script.pvf", b.Profile.PvfSha256) })
                 if (!c.Files.Any(f => f.Path.Equals(name, StringComparison.OrdinalIgnoreCase) && f.Sha256.Equals(hash, StringComparison.OrdinalIgnoreCase))) throw new InvalidDataException("内容与本服 EXE/PVF 兼容指纹不一致。");
         }
         if (b.Launcher is { } bundle)

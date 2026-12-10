@@ -57,6 +57,7 @@ internal sealed class DiagnosticService : IDisposable
     private readonly Task notifications;
     private DiagnosticOptions options = new();
     private string clientDirectory = "", pvfHash = "";
+    private ServerS5A3.ClientProfileSpec clientSpec = ServerS5A3.ClientProfileSpec.Resolve(null);
     private long publication;
     private volatile bool closing;
     private DiagnosticSession? launcher;
@@ -120,6 +121,7 @@ internal sealed class DiagnosticService : IDisposable
     {
         Post(() => {
             if (options.Enabled && (!value.Enabled || directory != clientDirectory)) EndAll(value.Enabled ? "client_directory_changed" : "diagnostics_disabled");
+            clientSpec = profile?.ClientSpec ?? ServerS5A3.ClientProfileSpec.Resolve(null);
             options = value with { ProblemType = "auto" }; clientDirectory = directory; pvfHash = pvf; publication = sequence;
             if (value.Enabled && launcher is null) { launcher = new(null, pvf, sequence); Record(launcher, "identity", "launcher", new() { ["publication_sequence"] = new(sequence) }, "ok", 0, "diagnostics_enabled"); }
             Publish();
@@ -230,7 +232,7 @@ internal sealed class DiagnosticService : IDisposable
             if (exportJob is not null) await saves.Writer.WriteAsync(exportJob);
             await saves.Writer.WriteAsync(new(new(sessionId, sessionId, "", "", 0, "", "barrier", 0, 0, 0, 0, false, [], [], 0), [], "", "") { Completion = completion });
             await completion.Task;
-            return await Task.Run(() => storage.Export(sessionId, target, doctor));
+            return await Task.Run(() => storage.Export(sessionId, target, doctor, clientSpec.IsS5A9 ? NativeClientLog.Summary(clientDirectory) : null));
         } finally { Volatile.Write(ref exporting, 0); }
     }
     private void StartBinding(ReadOnlyGameProcess process, long loginAttempt)
@@ -295,10 +297,10 @@ internal sealed class DiagnosticService : IDisposable
     {
         if (!OperatingSystem.IsWindows() || clientDirectory.Length == 0 || binding is not null) return;
         foreach (var id in retryAfter.Keys.Where(k => retryAfter[k] <= clock.Elapsed.TotalMilliseconds).ToArray()) retryAfter.Remove(id);
-        var executable = Path.Combine(clientDirectory, "DNF.exe");
+        var executable = Path.Combine(clientDirectory, clientSpec.ExecutableName);
         foreach (var row in candidates.ToArray())
             if (row.Value.Exited(out _)) { row.Value.Dispose(); candidates.Remove(row.Key); }
-        foreach (var p in Process.GetProcessesByName("DNF"))
+        foreach (var p in Process.GetProcessesByName(clientSpec.ProcessName))
         {
             using (p)
             {
@@ -419,7 +421,7 @@ internal sealed class DiagnosticService : IDisposable
             {
                 for (var count = 0; count < 64 && commands.Reader.TryRead(out var action); count++) action();
                 if (binding?.IsCompleted == true) {
-                    try { var result = binding.GetAwaiter().GetResult(); if (options.Enabled && !closing && result.Process.Identity.Path.Equals(Path.Combine(clientDirectory, "DNF.exe"), StringComparison.OrdinalIgnoreCase)) Attach(result.Process, result.Attempt, result.Archive, result.Observer); else { result.Observer?.Dispose(); result.Process.Dispose(); } }
+                    try { var result = binding.GetAwaiter().GetResult(); if (options.Enabled && !closing && result.Process.Identity.Path.Equals(Path.Combine(clientDirectory, clientSpec.ExecutableName), StringComparison.OrdinalIgnoreCase)) Attach(result.Process, result.Attempt, result.Archive, result.Observer); else { result.Observer?.Dispose(); result.Process.Dispose(); } }
                     catch (Exception) { retryAfter[bindingPid] = clock.Elapsed.TotalMilliseconds + 30000; error = "process_binding_failed"; }
                     binding = null; bindingObserver = null;
                 }

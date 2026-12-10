@@ -7,6 +7,26 @@ namespace ServerS5A3;
 public sealed record PlayerProfile(string ApiUrl, string CertificateSha256, string UpdatePublicKey,
     string SettingsUrl, string GameHost, int BootstrapPort, string ExeSha256, string PvfSha256, string DefaultClientDirectory)
 {
+    public string ServerProfile { get; init; } = "s5a3";
+    public string RegistrationUrl { get; init; } = "";
+    public string RegistrationCertificateSha256 { get; init; } = "";
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ClientProfileSpec ClientSpec => ClientProfileSpec.Resolve(ServerProfile);
+    public void ValidateClientProfile()
+    {
+        var spec = ClientSpec;
+        if (spec.IsS5A9 && (ChannelHistory is not null || AntiCheat is { Enabled: true } || EnableQQBinding || RequireQQBinding))
+            throw new InvalidDataException("s5a9 不支持此账号或客户端兼容策略。");
+        if (!string.IsNullOrEmpty(RegistrationUrl))
+        {
+            if (!spec.IsS5A9 || !Uri.TryCreate(RegistrationUrl, UriKind.Absolute, out var url) || url.Scheme != "https" ||
+                url.UserInfo != "" || url.Query != "" || url.Fragment != "" || url.AbsolutePath != "/api/register")
+                throw new InvalidDataException("注册入口必须为 HTTPS /api/register。");
+        }
+        if (!string.IsNullOrEmpty(RegistrationCertificateSha256) &&
+            (string.IsNullOrEmpty(RegistrationUrl) || !Regex.IsMatch(RegistrationCertificateSha256, "^[a-fA-F0-9]{64}$")))
+            throw new InvalidDataException("注册证书指纹无效。");
+    }
     private readonly string[] allowedCloudDownloadHosts = [];
     public string[] AllowedCloudDownloadHosts { get => allowedCloudDownloadHosts; init => allowedCloudDownloadHosts = value ?? []; }
     public void ValidateCloudDownloadHosts() => CloudHostPolicy.Validate(AllowedCloudDownloadHosts);
@@ -56,10 +76,10 @@ public sealed class PlayerPreferences
 
 public static class GameContract
 {
-    public static string FindClientDirectory(string launcherDirectory, string configured)
+    public static string FindClientDirectory(string launcherDirectory, string configured, string serverProfile = "s5a3")
     {
         foreach (var candidate in new[] { configured, launcherDirectory, Path.Combine(launcherDirectory, "client") })
-            if (!string.IsNullOrWhiteSpace(candidate) && File.Exists(Path.Combine(candidate, "DNF.exe")) && File.Exists(Path.Combine(candidate, "Script.pvf")))
+            if (!string.IsNullOrWhiteSpace(candidate) && File.Exists(Path.Combine(candidate, ClientProfileSpec.Resolve(serverProfile).ExecutableName)) && File.Exists(Path.Combine(candidate, "Script.pvf")))
                 return Path.GetFullPath(candidate);
         return "";
     }
@@ -72,7 +92,9 @@ public static class GameContract
     }
     public static async Task VerifyClient(string directory, PlayerProfile profile)
     {
-        foreach (var (file, expected) in new[] { ("DNF.exe", profile.ExeSha256), ("Script.pvf", profile.PvfSha256) })
+        profile.ValidateClientProfile();
+        profile.ClientSpec.VerifyIsolation(directory);
+        foreach (var (file, expected) in new[] { (profile.ClientSpec.ExecutableName, profile.ExeSha256), ("Script.pvf", profile.PvfSha256) })
         {
             var path = Path.Combine(directory, file);
             if (!File.Exists(path))
@@ -82,7 +104,7 @@ public static class GameContract
                 throw new InvalidDataException($"核心文件 {file} 为 0 字节，文件未下载完成或已损坏，请重新检查更新；若安全软件有隔离记录，请核对官方文件来源。");
             var actual = Convert.ToHexString(await SHA256.HashDataAsync(stream));
             if (!actual.Equals(expected, StringComparison.OrdinalIgnoreCase) &&
-                !(file == "DNF.exe" && NativeGuildCompatibility.AcceptsDerivative(profile, actual)))
+                !(file == "DNF.exe" && !profile.ClientSpec.IsS5A9 && NativeGuildCompatibility.AcceptsDerivative(profile, actual)))
                 throw new InvalidDataException($"{file} 与测试服版本不一致，请选择匹配的客户端目录。");
         }
     }
@@ -94,7 +116,7 @@ public static class LaunchErrors
         225 => "Windows 安全软件阻止了此文件。请查看保护历史记录，核对官方来源后重新检查更新。",
         226 => "文件已被 Windows 安全软件移除。请查看隔离记录并从官方来源重新下载。",
         5 => "没有访问权限。请检查客户端目录权限、文件只读属性及安全软件的拦截记录。",
-        740 => "此程序要求管理员权限。请检查 DNF.exe 的兼容性设置，并按发行说明使用管理员权限启动。",
+        740 => "此程序要求管理员权限。请检查游戏程序的兼容性设置，并按发行说明使用管理员权限启动。",
         193 => "可执行文件格式无效或系统架构不兼容。请重新下载完整客户端，并确认 Windows 版本符合要求。",
         32 or 33 => "文件正被其他程序占用。请等待更新或安全软件扫描结束后重试。",
         112 => "磁盘空间不足。请为客户端和登录器当前目录所在磁盘释放空间后重试。",

@@ -79,10 +79,10 @@ if($q.operation -eq 'remove') {
  $expected|Microsoft.PowerShell.Utility\ConvertTo-Json -Depth 6 -Compress
 } else {throw 'unknown_action'}
 """;
-    internal static async Task<SecurityFacts> Security(string directory,CancellationToken token) => JsonSerializer.Deserialize(
-        await Run(SecurityScript,new(Path.Combine(directory,"DNF.exe")),token),DoctorJson.Default.SecurityFacts)??throw new InvalidDataException();
-    internal static async Task<DoctorFirewallState> Firewall(string directory,CancellationToken token) => JsonSerializer.Deserialize(
-        await Run(FirewallScript,new(Path.GetFullPath(Path.Combine(directory,"DNF.exe"))),token),DoctorJson.Default.DoctorFirewallState)??throw new InvalidDataException();
+    internal static async Task<SecurityFacts> Security(string directory,CancellationToken token, ServerS5A3.ClientProfileSpec? spec = null) => JsonSerializer.Deserialize(
+        await Run(SecurityScript,new(Path.Combine(directory,(spec ?? ServerS5A3.ClientProfileSpec.Resolve(null)).ExecutableName)),token),DoctorJson.Default.SecurityFacts)??throw new InvalidDataException();
+    internal static async Task<DoctorFirewallState> Firewall(string directory,CancellationToken token, ServerS5A3.ClientProfileSpec? spec = null) => JsonSerializer.Deserialize(
+        await Run(FirewallScript,new(Path.GetFullPath(Path.Combine(directory,(spec ?? ServerS5A3.ClientProfileSpec.Resolve(null)).ExecutableName))),token),DoctorJson.Default.DoctorFirewallState)??throw new InvalidDataException();
     internal static async Task<byte[]> Run(string script, DoctorSystemRequest request,CancellationToken token)
     {
         if(!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();

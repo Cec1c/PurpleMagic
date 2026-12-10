@@ -8,6 +8,7 @@ namespace ServerS5A3;
 [JsonSerializable(typeof(PlayerPreferences))]
 [JsonSerializable(typeof(LoginReply))]
 [JsonSerializable(typeof(AccountRequest))]
+[JsonSerializable(typeof(NativeRegistrationRequest))]
 [JsonSerializable(typeof(ContextRequest))]
 [JsonSerializable(typeof(ContextReply))]
 [JsonSerializable(typeof(SignedEnvelope))]

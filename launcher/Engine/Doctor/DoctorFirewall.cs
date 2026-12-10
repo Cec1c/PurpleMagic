@@ -22,7 +22,7 @@ internal sealed class DoctorFirewall : IDoctorFirewall
     internal static void ValidatePlan(DoctorFirewallPlan p,DateTimeOffset now)
     {
         if(!Guid.TryParseExact(p.PlanId,"N",out _)||!Enum.IsDefined(p.Action)||!DateTimeOffset.TryParse(p.ExpiresUtc,out var until)||until<=now||until>now.AddSeconds(60)||
-            !Path.IsPathFullyQualified(p.CanonicalExePath)||Path.GetFullPath(p.CanonicalExePath)!=p.CanonicalExePath||!Path.GetFileName(p.CanonicalExePath).Equals("DNF.exe",StringComparison.OrdinalIgnoreCase)||
+            !Path.IsPathFullyQualified(p.CanonicalExePath)||Path.GetFullPath(p.CanonicalExePath)!=p.CanonicalExePath||!(Path.GetFileName(p.CanonicalExePath).Equals("DNF.exe",StringComparison.OrdinalIgnoreCase)||Path.GetFileName(p.CanonicalExePath).Equals("ARAD.exe",StringComparison.OrdinalIgnoreCase))||
             !Path.IsPathFullyQualified(p.StateRoot)||!Trust.Hash(p.BaselineFingerprint))throw new InvalidDataException("修复计划无效或已过期，请重新检测。");
     }
     internal static void RequireNoBlock(DoctorFirewallState state)
@@ -85,7 +85,7 @@ internal sealed class DoctorFirewall : IDoctorFirewall
         }
         return receipt;
     }
-    public Task<DoctorFirewallState> Read(string path,CancellationToken token)=>DoctorSystem.Firewall(Path.GetDirectoryName(path)!,token);
+    public Task<DoctorFirewallState> Read(string path,CancellationToken token)=>DoctorSystem.Firewall(Path.GetDirectoryName(path)!,token,ClientProfileSpec.Resolve(Path.GetFileName(path).Equals("ARAD.exe",StringComparison.OrdinalIgnoreCase)?"s5a9":"s5a3"));
     public async Task<DoctorFirewallRule> Add(DoctorFirewallRule rule,CancellationToken token)
     {
         var result=await DoctorSystem.Run(DoctorSystem.FirewallMutation,new(rule.ApplicationName,"create",rule),token);

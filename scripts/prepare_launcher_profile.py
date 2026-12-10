@@ -58,20 +58,37 @@ def validate_anticheat(policy):
 
 def build(connection, client, certificate, public_key):
     allowed = {'ApiUrl', 'SettingsUrl', 'GameHost', 'BootstrapPort', 'ChannelServerId',
-               'PreviousChannelServerId', 'ChannelHistory', 'MinimumLauncherVersion', 'DefaultClientDirectory', 'AntiCheat', 'DownloadTransportPolicy'}
+               'PreviousChannelServerId', 'ChannelHistory', 'MinimumLauncherVersion', 'DefaultClientDirectory', 'AntiCheat', 'DownloadTransportPolicy', 'ServerProfile', 'RegistrationUrl', 'RegistrationCertificateSha256'}
     if set(connection) - allowed:
         raise ValueError('Unknown connection fields; use launcher/server.example.json')
     if connection.get('DownloadTransportPolicy') not in (None, '', 'direct-or-cloud', 'cloud-only'):
         raise ValueError('Invalid download transport policy')
+    kind = connection.get('ServerProfile')
+    if kind in (None, ''):
+        kind = 's5a3'
+    if kind not in ('s5a3', 's5a9'):
+        raise ValueError('ServerProfile must be s5a3 or s5a9')
     validate_anticheat(connection.get('AntiCheat'))
+    if kind == 's5a9' and (connection.get('ChannelHistory') is not None or (connection.get('AntiCheat') or {}).get('Enabled')):
+        raise ValueError('s5a9 does not support this client policy')
+    registration = connection.get('RegistrationUrl') or ''
+    if registration:
+        u = urlsplit(registration)
+        if kind != 's5a9' or u.scheme != 'https' or not u.hostname or u.username is not None or u.query or u.fragment or u.path != '/api/register':
+            raise ValueError('RegistrationUrl must be an HTTPS /api/register endpoint')
+    pin = connection.get('RegistrationCertificateSha256') or ''
+    if pin and (not registration or not re.fullmatch(r'[a-fA-F0-9]{64}', pin)):
+        raise ValueError('Invalid registration certificate fingerprint')
     api = urlsplit(connection['ApiUrl'])
     if api.scheme != 'https' or not api.hostname or api.username or api.path or api.query or api.fragment:
         raise ValueError('ApiUrl must be an HTTPS origin')
-    ipaddress.ip_address(connection['GameHost'])
-    if not 1024 <= connection['BootstrapPort'] <= 65535 or not 0 <= connection['ChannelServerId'] < 250:
+    host = ipaddress.ip_address(connection['GameHost'])
+    if kind == 's5a9' and host.version != 4:
+        raise ValueError('s5a9 requires an IPv4 game host')
+    if type(connection['BootstrapPort']) is not int or type(connection['ChannelServerId']) is not int or not 1024 <= connection['BootstrapPort'] <= 65535 or not 0 <= connection['ChannelServerId'] < (2147483648 if kind == 's5a9' else 250):
         raise ValueError('Invalid bootstrap port or channel server ID')
     previous = connection.get('PreviousChannelServerId')
-    if previous is not None and (not 0 <= previous < 250 or previous == connection['ChannelServerId']):
+    if previous is not None and (type(previous) is not int or not 0 <= previous < (2147483648 if kind == 's5a9' else 250) or previous == connection['ChannelServerId']):
         raise ValueError('PreviousChannelServerId must be a distinct supported ID')
     history = connection.get('ChannelHistory')
     if history is not None:
@@ -88,8 +105,17 @@ def build(connection, client, certificate, public_key):
     public = public_key.read_text(encoding='ascii').strip()
     if 'PRIVATE KEY' in public or not public.startswith('-----BEGIN PUBLIC KEY-----'):
         raise ValueError('Pass an SPKI public key, never a signing private key')
+    if kind == 's5a9':
+        if (client/'DNF.exe').exists():
+            raise ValueError('Use a separate s5a9 client directory')
+        native = client/'D95Native.dll'
+        if native.is_symlink() or not native.is_file() or not 0 < native.stat().st_size <= 16*1024*1024:
+            raise ValueError('Missing or invalid D95Native.dll isolation component')
+        data = native.read_bytes()
+        if any(marker.encode('ascii') not in data and marker.encode('utf-16-le') not in data for marker in ('Low\\DNF95\\', 'D95 isolation:')):
+            raise ValueError('D95Native.dll isolation markers are missing')
     profile = dict(connection, CertificateSha256=hashlib.sha256(der).hexdigest(),
-                   UpdatePublicKey=public, ExeSha256=digest(client/'DNF.exe'),
+                   UpdatePublicKey=public, ExeSha256=digest(client/('ARAD.exe' if kind == 's5a9' else 'DNF.exe')),
                    PvfSha256=digest(client/'Script.pvf'), MinimumLauncherVersion=minimum,
                    DefaultClientDirectory=connection.get('DefaultClientDirectory', ''),
                    SettingsUrl=connection.get('SettingsUrl', connection['ApiUrl']+'/launcher/settings.json'))

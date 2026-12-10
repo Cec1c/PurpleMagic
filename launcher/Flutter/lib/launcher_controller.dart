@@ -203,6 +203,9 @@ class LauncherController extends ChangeNotifier {
   int antiCheatConsentVersion = 0;
   bool get needsAntiCheatConsent =>
       antiCheatEnabled && antiCheatConsentVersion != antiCheatDisclosureVersion;
+  bool registrationEnabled = true;
+  String serverProfile = 's5a3';
+  bool passwordChangeEnabled = true;
   bool qqBindingEnabled = false;
   bool requireQQBinding = false;
   final _accountCooldowns = <String, DateTime>{};
@@ -302,6 +305,9 @@ class LauncherController extends ChangeNotifier {
   };
   void _receive(Map<String, dynamic> state) {
     if (_disposed) return;
+    registrationEnabled = state["registrationEnabled"] != false;
+    serverProfile = state['serverProfile'] == 's5a9' ? 's5a9' : 's5a3';
+    passwordChangeEnabled = state["passwordChangeEnabled"] != false;
     qqBindingEnabled = state["qqBindingEnabled"] == true;
     requireQQBinding = state["requireQQBinding"] == true;
     phase = switch (state['phase']) {

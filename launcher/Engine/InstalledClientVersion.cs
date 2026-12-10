@@ -14,7 +14,7 @@ internal static class InstalledClientVersion
         if (string.IsNullOrWhiteSpace(directory)) return "";
         try
         {
-            var path = Path.Combine(directory, "DNF.exe");
+            var path = Path.Combine(directory, root.ClientSpec.ExecutableName);
             SafeFiles.NoLinks(path);
             if (!File.Exists(path)) return "";
             var candidates = new List<ContentRelease>();
@@ -30,7 +30,7 @@ internal static class InstalledClientVersion
             catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or CryptographicException or FormatException or ArgumentException or InvalidOperationException) { }
 
             using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            var matches = candidates.Select(c => (Label: Label(c.Version), Exe: c.Files.FirstOrDefault(f => f.Path.Equals("DNF.exe", StringComparison.OrdinalIgnoreCase))))
+            var matches = candidates.Select(c => (Label: Label(c.Version), Exe: c.Files.FirstOrDefault(f => f.Path.Equals(root.ClientSpec.ExecutableName, StringComparison.OrdinalIgnoreCase))))
                 .Where(c => c.Label != "" && c.Exe?.Length == file.Length).ToArray();
             if (matches.Length == 0) return "";
             var hash = Convert.ToHexString(SHA256.HashData(file));

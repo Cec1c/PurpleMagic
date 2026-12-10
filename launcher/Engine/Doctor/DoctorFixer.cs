@@ -18,9 +18,9 @@ internal sealed class DoctorFixer
         var path = Path.Combine(root, ".launcher-install.lock"); SafeFiles.NoLinks(path);
         return new(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
     }
-    internal static void RequireClient(string path)
+    internal static void RequireClient(string path, ClientProfileSpec? spec = null)
     {
-        if (!ClientDirectoryDiscovery.Resolve(path).IsValid) throw new InvalidOperationException("请先选择完整客户端目录。");
+        if (!ClientDirectoryDiscovery.Resolve(path, spec: spec).IsValid) throw new InvalidOperationException("请先选择完整客户端目录。");
         SafeFiles.NoLinks(path);
     }
     internal static bool Matches(DoctorProcess expected, DoctorProcess current, bool sameUser) => sameUser &&
@@ -42,10 +42,10 @@ internal sealed class DoctorFixer
     internal async Task<DoctorFixReceipt> Close(DoctorContext context, DoctorFixRequest request, string? install = null)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
-        RequireClient(context.ClientDirectory);
+        RequireClient(context.ClientDirectory, context.Profile.ClientSpec);
         var directory = Path.GetFullPath(context.ClientDirectory);
         if (!request.Confirmed) {
-            var targets = RuntimeAndProcessCheck.GameProcesses(directory);
+            var targets = RuntimeAndProcessCheck.GameProcesses(directory, context.Profile.ClientSpec);
             foreach (var target in targets) using (OpenVerified(target)) { }
             closePlan = targets.Length == 0 ? null : new(Guid.NewGuid().ToString("N"), directory, DateTimeOffset.UtcNow.AddSeconds(60), targets, false);
             return new("close_processes", targets.Length == 0, targets.Length == 0 ? "没有匹配的游戏进程。" : Describe(targets) + "\n确认后将发送正常关闭请求。", DateTimeOffset.UtcNow.ToString("O"), closePlan?.Id);
@@ -81,7 +81,7 @@ internal sealed class DoctorFixer
             return new("close_processes", false, Describe(remaining) + "\n正常关闭等待已结束。强制结束会丢失未保存内容，请再次确认。", DateTimeOffset.UtcNow.ToString("O"), closePlan.Id);
         } finally { foreach (var process in opened) process.Dispose(); }
     }
-    private static string Describe(DoctorProcess[] targets) => string.Join("\n", targets.Select(p => $"DNF.exe · PID {p.Pid} · 创建于 {DateTime.FromFileTimeUtc(p.Created):O}"));
+    private static string Describe(DoctorProcess[] targets) => string.Join("\n", targets.Select(p => $"{Path.GetFileName(p.Path)} · PID {p.Pid} · 创建于 {DateTime.FromFileTimeUtc(p.Created):O}"));
 
     // Acquire every lock before Recover or quarantine. Disposal unwinds partial acquisition.
     internal sealed class RepairLocks : IDisposable
@@ -125,7 +125,7 @@ internal sealed class DoctorFixer
     internal static DoctorFixReceipt Clean(DoctorContext context, string? install = null, string? cache = null, Action? requireNoGames = null)
     {
         using var locks = new RepairLocks(context.ClientDirectory, install ?? context.Paths.InstallRoot, cache ?? context.Paths.PortableCacheRoot);
-        (requireNoGames ?? LauncherEngine.RequireNoGames)();
+        (requireNoGames ?? (() => LauncherEngine.RequireNoGames(context.Profile.ClientSpec)))();
         var journal = Path.Combine(locks.Install, ".launcher-update.json"); SafeFiles.NoLinks(journal);
         if (File.Exists(journal)) BundleProcesses.RequireExclusive(Path.Combine(locks.Install, "app"));
         locks.Client.Recover();

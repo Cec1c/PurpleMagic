@@ -11,14 +11,14 @@ static void Reject(Action action)
     try { action(); } catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException) { return; }
     throw new Exception("Unsafe or incomplete installation accepted");
 }
-static (byte[] Zip, Payload Payload, Dictionary<string, byte[]> Files) Fixture(string? extra = null)
+static (byte[] Zip, Payload Payload, Dictionary<string, byte[]> Files) Fixture(string? extra = null, string profile = "s5a3")
 {
     var files = new Dictionary<string, byte[]>
     {
         ["DNF90Launcher.exe"] = "MZ root fixture"u8.ToArray(),
         ["launcher.id"] = Encoding.UTF8.GetBytes(PortableCache.Marker + "\n"),
         ["app/DNF90.exe"] = "MZ GUI fixture"u8.ToArray(),
-        ["app/DNF90.Core.exe"] = "MZ core fixture"u8.ToArray(),
+        ["app/DNF90.Core.exe"] = Encoding.UTF8.GetBytes("MZ core fixture with embedded ServerProfile=" + profile),
         ["app/flutter_windows.dll"] = "MZ engine fixture"u8.ToArray(),
         ["app/data/app.so"] = "app fixture"u8.ToArray(),
         ["app/data/icudtl.dat"] = "icu fixture"u8.ToArray(),
@@ -42,6 +42,20 @@ void Test(string name, Action<string> action)
 }
 var fixture = Fixture();
 Prepared Prepare(string directory) => PortableCache.Prepare(new MemoryStream(fixture.Zip), fixture.Payload, directory);
+
+Test("profile-builds-coexist-with-independent-cache-and-preferences", directory =>
+{
+    var native = Fixture(profile: "s5a9");
+    var legacy = Prepare(directory);
+    var current = PortableCache.Prepare(new MemoryStream(native.Zip), native.Payload, directory);
+    Assert(legacy.Directory != current.Directory, "Profile builds shared a cache slot");
+    var preferences = Path.Combine(legacy.Directory, "preferences.json");
+    File.WriteAllText(preferences, "legacy preferences sentinel");
+    File.WriteAllText(Path.Combine(current.Directory, "preferences.json"), "95 preferences sentinel");
+    Assert(PortableCache.Prepare(new MemoryStream(), native.Payload, directory).Reused && Prepare(directory).Reused, "Profile builds did not retain separate receipts");
+    Assert(File.ReadAllText(preferences) == "legacy preferences sentinel", "95 launch changed 90 preferences");
+    Assert(File.ReadAllBytes(Path.Combine(current.Directory, "app/DNF90.Core.exe")).SequenceEqual(native.Files["app/DNF90.Core.exe"]), "95 core replaced by legacy seed");
+});
 
 Test("local-root-ownership-and-write-probe", directory =>
 {

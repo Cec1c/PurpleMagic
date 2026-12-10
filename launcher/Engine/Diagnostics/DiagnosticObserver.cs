@@ -98,7 +98,7 @@ public static class DiagnosticObserver
             var line = await reader.ReadLineAsync(handshake.Token);
             if (line is null || line.Length > 4096) return 5;
             var target = JsonSerializer.Deserialize(line, DiagnosticJson.Default.ObserverTarget) ?? throw new InvalidDataException();
-            if (!Path.IsPathFullyQualified(target.Path) || !Path.GetFileName(target.Path).Equals("DNF.exe", StringComparison.OrdinalIgnoreCase)) return 6;
+            if (!Path.IsPathFullyQualified(target.Path) || !(Path.GetFileName(target.Path).Equals("DNF.exe", StringComparison.OrdinalIgnoreCase) || Path.GetFileName(target.Path).Equals("ARAD.exe", StringComparison.OrdinalIgnoreCase))) return 6;
             // Disconnect/parent exit ends capture even if the launcher crashes.
             var disconnected = Task.Run(async () => { try { await reader.ReadLineAsync(stop.Token); } catch (Exception) { } finally { stop.Cancel(); } });
             var messages = new ObserverBuffer();
