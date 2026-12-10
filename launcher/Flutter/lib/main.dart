@@ -962,7 +962,7 @@ class _PreviewHomeState extends State<PreviewHome> {
                 style: const TextStyle(fontSize: 11, color: Color(0xffd3cbdc)),
               ),
             ),
-            if (!model.busy && model.phase != UpdatePhase.paused)
+            if (model.updatesEnabled && !model.busy && model.phase != UpdatePhase.paused)
               _link(
                 model.hasLauncherUpdate
                     ? '更新登录器'
@@ -1437,7 +1437,7 @@ class _PreviewHomeState extends State<PreviewHome> {
                         ),
                       ],
                     ),
-                    SwitchListTile(
+                    if (model.updatesEnabled) SwitchListTile(
                       key: const Key('auto-update'),
                       contentPadding: EdgeInsets.zero,
                       title: const Text('自动更新', style: TextStyle(fontSize: 13)),
@@ -1543,7 +1543,7 @@ class _PreviewHomeState extends State<PreviewHome> {
                       style: TextStyle(fontSize: 11, color: muted, height: 1.7),
                     ),
                     const SizedBox(height: 16),
-                    SizedBox(
+                    if (model.updatesEnabled) SizedBox(
                       width: double.infinity,
                       child: OutlinedButton(
                         key: const Key('settings-check-update'),

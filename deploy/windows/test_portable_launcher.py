@@ -46,6 +46,23 @@ def prepare(executable):
     return json.loads(result.stdout)
 
 
+def check_native_profile_markers(install):
+    marker = install / "app/build-flavor.json"
+    original = marker.read_bytes()
+    base = {k: v for k, v in json.loads(original).items() if k != "serverProfile"}
+    cases = [(base, 0), ({**base, "serverProfile": "s5a3"}, 0),
+             ({**base, "serverProfile": "s5a9"}, 0),
+             ({**base, "serverProfile": "unsupported"}, 2),
+             ({**base, "unexpected": True}, 2)]
+    try:
+        for value, expected in cases:
+            marker.write_text(json.dumps(value), encoding="utf-8")
+            result = execute([install / "app/DNF90.exe", "--verify-launch-guard"])
+            assert result.returncode == expected, (value, result.returncode)
+    finally:
+        marker.write_bytes(original)
+
+
 def core_session(install, client, logs, label, env=None, legacy=False):
     core = subprocess.Popen([str(install / "app/DNF90.Core.exe")], stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=FLAGS,
@@ -158,6 +175,7 @@ def run(executable, metadata_file, evidence_root, legacy_fixture_root):
         assert (install / name).stat().st_size == item["size"] and digest(install / name) == item["sha256"], name
     for exe in [entry, install / "DNF90Launcher.exe", install / "app/DNF90.exe", install / "app/DNF90.Core.exe"]:
         long_path_manifest(exe)
+    check_native_profile_markers(install)
     core_session(install, client, evidence_root, "default-core")
     flavor_file = install / "app/build-flavor.json"
     flavor_marker = flavor_file.read_bytes()

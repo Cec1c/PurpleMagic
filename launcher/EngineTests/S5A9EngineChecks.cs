@@ -5,6 +5,8 @@ using System.Text;
 using System.Text.Json;
 using Dnf90.Launcher;
 using Dnf90.Launcher.Diagnostics;
+using Dnf90.Launcher.Doctor;
+using Dnf90.Launcher.Doctor.Checks;
 using ServerS5A3;
 
 internal static class S5A9EngineChecks
@@ -50,6 +52,41 @@ internal static class S5A9EngineChecks
         File.WriteAllText(dll,"MZ missing isolation");
         try { await GameContract.VerifyClient(client,installed);throw new Exception("accepted missing isolation"); } catch(InvalidDataException) { check(true,"95 rejects unisolated component"); }
         File.WriteAllText(dll,@"MZ Low\DNF95\ D95 isolation:");
+        var local=installed with { ApiUrl="", CertificateSha256="", UpdatePublicKey="", GameHost="127.0.0.1", ChannelServerId=2,
+            ExeSha256="", PvfSha256="", DefaultClientDirectory=client };
+        await GameContract.VerifyClient(client,local);
+        File.WriteAllText(Path.Combine(client,"Script.pvf"),"operator modified local pvf");
+        await GameContract.VerifyClient(client,local);
+        check(true,"local direct accepts modified assets only with omitted hashes");
+        Reject(()=>GameContract.VerifyClient(client,local with { PvfSha256=installed.PvfSha256 }).GetAwaiter().GetResult(),"local direct still checks an explicitly pinned PVF");
+        Reject(()=>GameContract.VerifyClient(client,local with { ExeSha256=new('0',64) }).GetAwaiter().GetResult(),"local direct still checks an explicitly pinned executable");
+        Reject(()=>GameContract.VerifyClient(client,installed with { ExeSha256="", PvfSha256="" }).GetAwaiter().GetResult(),"online 95 cannot omit asset hashes");
+        foreach(var name in new[]{"ARAD.exe","Script.pvf","D95Native.dll"}) {
+            var path=Path.Combine(client,name);var bytes=File.ReadAllBytes(path);
+            File.WriteAllBytes(path,[]);
+            Reject(()=>GameContract.VerifyClient(client,local).GetAwaiter().GetResult(),"local direct rejects empty "+name);
+            File.Delete(path);
+            Reject(()=>GameContract.VerifyClient(client,local).GetAwaiter().GetResult(),"local direct rejects missing "+name);
+            File.WriteAllBytes(path,bytes);
+        }
+        File.WriteAllText(dll,"MZ no isolation");
+        Reject(()=>GameContract.VerifyClient(client,local).GetAwaiter().GetResult(),"local direct still requires isolation markers");
+        File.WriteAllText(dll,@"MZ Low\DNF95\ D95 isolation:",Encoding.Unicode);
+        await GameContract.VerifyClient(client,local);check(true,"local direct accepts UTF16 isolation markers");
+        File.WriteAllText(dll,@"MZ Low\DNF95\ D95 isolation:");
+        File.WriteAllText(Path.Combine(client,"Script.pvf"),"isolated pvf");
+        var localState=Path.Combine(temp,"s5a9-local-state");Directory.CreateDirectory(localState);
+        File.WriteAllText(Path.Combine(localState,"bootstrap.json"),"obsolete remote metadata");
+        using(var engine=new LauncherEngine(local,localState)) {
+            check(engine.State.Phase=="ready"&&engine.State.CanLogin&&!engine.State.UpdatesEnabled&&engine.State.Source=="本机直连", "local direct startup is ready without remote trust or metadata");
+            var phases=new List<string>();engine.Changed+=s=>phases.Add(s.Phase);
+            check(!await engine.AutomaticUpdate(0),"local direct automatic update is a no-op");
+            await engine.Check();
+            check(phases.All(p=>p=="ready")&&engine.State.Message=="本机直连模式（127.0.0.1:23100），启动服务端后即可登录。", "local direct checks never enter remote/error phases");
+            check(JsonSerializer.Serialize(engine.State,WireJson.Default.State).Contains("\"updatesEnabled\":false"),"local direct capabilities reach Host JSON");
+        }
+        var localDoctor=new DoctorContext(local,client,localState,null,new(true,"on","",[],[]));
+        check((await NetworkAndUdpCheck.Https(localDoctor,default)).Status=="skipped","local direct Doctor HTTPS skips without constructing transport");
         var low=Path.Combine(temp,"LocalLow");var cfg90=Path.Combine(low,"DNF","DNF.cfg");var cfg95=Path.Combine(low,"DNF95","DNF.cfg");
         Directory.CreateDirectory(Path.GetDirectoryName(cfg90)!);Directory.CreateDirectory(Path.GetDirectoryName(cfg95)!);
         File.WriteAllText(cfg90,"90 sentinel");File.WriteAllText(cfg95,"95 settings");
@@ -70,7 +107,7 @@ internal static class S5A9EngineChecks
             check(summary.Contains("d95_native.log")&&summary.Contains("0XC0000005")&&!summary.Contains("private-fixture")&&zip.GetEntry("d95_native.log") is null,"95 exported ZIP includes bounded native facts without raw log");
         }
         using(var engine=new LauncherEngine(installed with { DefaultClientDirectory=client },Path.Combine(temp,"s5a9-state"))) {
-            check(engine.State.ServerProfile=="s5a9"&&!engine.State.RegistrationEnabled&&!engine.State.PasswordChangeEnabled,"95 UI capabilities match optional registration");
+            check(engine.State.ServerProfile=="s5a9"&&!engine.State.RegistrationEnabled&&!engine.State.PasswordChangeEnabled&&engine.State.UpdatesEnabled,"95 online UI capabilities keep updates and optional registration");
         }
         var launches=Path.Combine(temp,"s5a9-admission");
         using(var first=new NativeAccountLaunch(profile,"example",launches)) {

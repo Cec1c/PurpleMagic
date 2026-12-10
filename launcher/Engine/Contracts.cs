@@ -27,6 +27,7 @@ public sealed record State(string Phase, string Message, double Progress, long D
     public bool AntiCheatEnabled { get; init; }
     public bool RegistrationEnabled { get; init; } = true;
     public bool PasswordChangeEnabled { get; init; } = true;
+    public bool UpdatesEnabled { get; init; } = true;
     public string ServerProfile { get; init; } = "s5a3";
     public bool QQBindingEnabled { get; init; }
     public bool RequireQQBinding { get; init; }

@@ -1,0 +1,10 @@
+{
+  "ServerProfile": "s5a9",
+  "ApiUrl": "",
+  "RegistrationUrl": "",
+  "GameHost": "127.0.0.1",
+  "BootstrapPort": 23100,
+  "ChannelServerId": 2,
+  "MinimumLauncherVersion": "1.2.3",
+  "DefaultClientDirectory": ""
+}

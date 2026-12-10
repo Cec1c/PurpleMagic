@@ -50,6 +50,7 @@ public sealed class LauncherEngine : IDisposable
     private State state = new("ready", "正在读取本机设置…", 0, 0, 0, false, false, false, "本服批准源", "", new(), []);
     public State State { get => state with { Diagnostics = diagnostics?.Status, Doctor = doctor.Latest }; private set => state = value; }
     private PlayerProfile Profile => bootstrap?.Profile ?? root;
+    private string LocalDirectMessage => $"本机直连模式（127.0.0.1:{Profile.BootstrapPort}），启动服务端后即可登录。";
     public LauncherEngine(PlayerProfile trusted, string dataDirectory)
         : this(trusted, dataDirectory, LauncherPaths.ResolveFromAppDirectory(AppContext.BaseDirectory, LauncherBuild.Flavor)) { }
 
@@ -79,7 +80,7 @@ public sealed class LauncherEngine : IDisposable
         }
         clientDirectoryValid = preferences.ClientDirectory != "" && ClientDirectoryDiscovery.IsValidStructure(preferences.ClientDirectory, root.ClientSpec);
         var cached = Path.Combine(stateRoot, "bootstrap.json");
-        if (File.Exists(cached)) { envelope = File.ReadAllBytes(cached); bootstrap = Trust.Verify(envelope, root); }
+        if (!root.IsLocalDirect && File.Exists(cached)) { envelope = File.ReadAllBytes(cached); bootstrap = Trust.Verify(envelope, root); }
         RefreshClientVersion();
         var install = Path.GetDirectoryName(Path.GetFullPath(AppContext.BaseDirectory).TrimEnd(Path.DirectorySeparatorChar))!;
         previousUpdateFailure = BundleInstaller.PreviousFailure(install);
@@ -88,7 +89,7 @@ public sealed class LauncherEngine : IDisposable
         diagnostics.Changed += () => Changed?.Invoke(State);
         doctor.Changed += () => Changed?.Invoke(State);
         diagnostics.Configure(preferences.Diagnostics ?? new(), preferences.ClientDirectory, Profile.PvfSha256, bootstrap?.Sequence ?? 0, Profile, bootstrap?.Content?.Version, bootstrap?.Content?.SourceId);
-        var startupMessage = previousUpdateFailure ??
+        var startupMessage = root.IsLocalDirect ? LocalDirectMessage : previousUpdateFailure ??
             (discovered
                 ? (!string.IsNullOrWhiteSpace(previousDirectory) ? $"已自动定位客户端子目录：{Path.GetFileName(detected)}。" : "已自动识别客户端目录。")
                 : preferences.ClientDirectory == ""
@@ -105,7 +106,7 @@ public sealed class LauncherEngine : IDisposable
         State = new(phase, message, total == 0 ? 0 : Math.Clamp((double)current / total, 0, 1), current, total,
             !busy && phase != "paused" && plan.Length == 0 && clientDirectoryValid && SupportsContent(Profile), plan.Length != 0,
             bootstrap?.Launcher is { } b && b.BuildFlavor == LauncherBuild.Flavor && System.Version.Parse(b.Version) > System.Version.Parse(VersionText),
-            bootstrap?.Content?.SourceId ?? "本服批准源", bootstrap?.Content?.Version ?? "", preferences, bootstrap?.News ?? []) { ClientVersion = clientVersion, ServerProfile = Profile.ClientSpec.Id, RegistrationEnabled = !Profile.ClientSpec.IsS5A9 || !string.IsNullOrEmpty(Profile.RegistrationUrl), PasswordChangeEnabled = !Profile.ClientSpec.IsS5A9, QQBindingEnabled = root.EnableQQBinding, RequireQQBinding = Profile.RequireQQBinding, AntiCheatEnabled = LauncherBuild.AntiCheat && Profile.AntiCheat is { Enabled: true }, LegacySingleFileEntry = legacySingleFileEntry };
+            Profile.IsLocalDirect ? "本机直连" : bootstrap?.Content?.SourceId ?? "本服批准源", bootstrap?.Content?.Version ?? "", preferences, bootstrap?.News ?? []) { UpdatesEnabled = !Profile.IsLocalDirect, ClientVersion = clientVersion, ServerProfile = Profile.ClientSpec.Id, RegistrationEnabled = !Profile.ClientSpec.IsS5A9 || !string.IsNullOrEmpty(Profile.RegistrationUrl), PasswordChangeEnabled = !Profile.ClientSpec.IsS5A9, QQBindingEnabled = root.EnableQQBinding, RequireQQBinding = Profile.RequireQQBinding, AntiCheatEnabled = LauncherBuild.AntiCheat && Profile.AntiCheat is { Enabled: true }, LegacySingleFileEntry = legacySingleFileEntry };
         Changed?.Invoke(State);
     }
     private void RefreshClientVersion() => clientVersion = InstalledClientVersion.Read(preferences.ClientDirectory, root, bootstrap);
@@ -171,6 +172,7 @@ public sealed class LauncherEngine : IDisposable
         if (!await operation.WaitAsync(0)) throw new InvalidOperationException("已有操作正在进行。");
         try
         {
+            if (Profile.IsLocalDirect) { Emit("ready", LocalDirectMessage); return false; }
             // Keep the existing AutoCheck preference so an explicit opt-out survives upgrades.
             if (!preferences.AutoCheck) return false;
             RequireNoGames();
@@ -250,6 +252,7 @@ public sealed class LauncherEngine : IDisposable
     }
     private async Task CheckCore()
     {
+        if (Profile.IsLocalDirect) { Emit("ready", LocalDirectMessage); return; }
         await RefreshMetadata();
         await PlanContent();
     }

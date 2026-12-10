@@ -56,7 +56,7 @@ def validate_anticheat(policy):
     require(all(sha(value) for value in policy.get('AllowedModuleHashes', [])))
 
 
-def build(connection, client, certificate, public_key):
+def build(connection, client, certificate=None, public_key=None, skip_asset_hashes=False):
     allowed = {'ApiUrl', 'SettingsUrl', 'GameHost', 'BootstrapPort', 'ChannelServerId',
                'PreviousChannelServerId', 'ChannelHistory', 'MinimumLauncherVersion', 'DefaultClientDirectory', 'AntiCheat', 'DownloadTransportPolicy', 'ServerProfile', 'RegistrationUrl', 'RegistrationCertificateSha256'}
     if set(connection) - allowed:
@@ -79,9 +79,17 @@ def build(connection, client, certificate, public_key):
     pin = connection.get('RegistrationCertificateSha256') or ''
     if pin and (not registration or not re.fullmatch(r'[a-fA-F0-9]{64}', pin)):
         raise ValueError('Invalid registration certificate fingerprint')
-    api = urlsplit(connection['ApiUrl'])
-    if api.scheme != 'https' or not api.hostname or api.username or api.path or api.query or api.fragment:
+    api_url = connection.get('ApiUrl', '')
+    if not isinstance(api_url, str):
+        raise ValueError('ApiUrl must be a string')
+    local_direct = kind == 's5a9' and connection['GameHost'] == '127.0.0.1' and not api_url and not registration
+    api = urlsplit(api_url)
+    if not local_direct and (api.scheme != 'https' or not api.hostname or api.username or api.path or api.query or api.fragment):
         raise ValueError('ApiUrl must be an HTTPS origin')
+    if skip_asset_hashes and not local_direct:
+        raise ValueError('--skip-asset-hashes requires s5a9 local direct mode')
+    if not local_direct and (certificate is None or public_key is None):
+        raise ValueError('Online profiles require --certificate and --public-key')
     host = ipaddress.ip_address(connection['GameHost'])
     if kind == 's5a9' and host.version != 4:
         raise ValueError('s5a9 requires an IPv4 game host')
@@ -100,11 +108,14 @@ def build(connection, client, certificate, public_key):
     minimum = connection.get('MinimumLauncherVersion', '0.2.18')
     if not re.fullmatch(r'\d+\.\d+\.\d+', minimum):
         raise ValueError('MinimumLauncherVersion needs a three-part version')
-    pem = certificate.read_text(encoding='ascii').split('-----END CERTIFICATE-----')[0] + '-----END CERTIFICATE-----'
-    der = ssl.PEM_cert_to_DER_cert(pem)
-    public = public_key.read_text(encoding='ascii').strip()
-    if 'PRIVATE KEY' in public or not public.startswith('-----BEGIN PUBLIC KEY-----'):
-        raise ValueError('Pass an SPKI public key, never a signing private key')
+    certificate_hash, public = '', ''
+    if certificate is not None:
+        pem = certificate.read_text(encoding='ascii').split('-----END CERTIFICATE-----')[0] + '-----END CERTIFICATE-----'
+        certificate_hash = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()
+    if public_key is not None:
+        public = public_key.read_text(encoding='ascii').strip()
+        if 'PRIVATE KEY' in public or not public.startswith('-----BEGIN PUBLIC KEY-----'):
+            raise ValueError('Pass an SPKI public key, never a signing private key')
     if kind == 's5a9':
         if (client/'DNF.exe').exists():
             raise ValueError('Use a separate s5a9 client directory')
@@ -114,11 +125,15 @@ def build(connection, client, certificate, public_key):
         data = native.read_bytes()
         if any(marker.encode('ascii') not in data and marker.encode('utf-16-le') not in data for marker in ('Low\\DNF95\\', 'D95 isolation:')):
             raise ValueError('D95Native.dll isolation markers are missing')
-    profile = dict(connection, CertificateSha256=hashlib.sha256(der).hexdigest(),
-                   UpdatePublicKey=public, ExeSha256=digest(client/('ARAD.exe' if kind == 's5a9' else 'DNF.exe')),
-                   PvfSha256=digest(client/'Script.pvf'), MinimumLauncherVersion=minimum,
+    exe, pvf = client/('ARAD.exe' if kind == 's5a9' else 'DNF.exe'), client/'Script.pvf'
+    for asset in (exe, pvf):
+        if not asset.is_file() or asset.stat().st_size == 0:
+            raise ValueError('Missing or empty client asset: ' + asset.name)
+    profile = dict(connection, ApiUrl=api_url, CertificateSha256=certificate_hash,
+                   UpdatePublicKey=public, ExeSha256='' if skip_asset_hashes else digest(exe),
+                   PvfSha256='' if skip_asset_hashes else digest(pvf), MinimumLauncherVersion=minimum,
                    DefaultClientDirectory=connection.get('DefaultClientDirectory', ''),
-                   SettingsUrl=connection.get('SettingsUrl', connection['ApiUrl']+'/launcher/settings.json'))
+                   SettingsUrl=connection.get('SettingsUrl', api_url+'/launcher/settings.json' if api_url else ''))
     return profile
 
 
@@ -126,13 +141,14 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--connection', required=True, type=Path)
     p.add_argument('--client', required=True, type=Path)
-    p.add_argument('--certificate', required=True, type=Path)
-    p.add_argument('--public-key', required=True, type=Path)
+    p.add_argument('--certificate', type=Path)
+    p.add_argument('--public-key', type=Path)
+    p.add_argument('--skip-asset-hashes', action='store_true', help='Omit asset hashes only for s5a9 local direct mode; isolation and nonempty files remain required')
     p.add_argument('--output', required=True, type=Path)
     args = p.parse_args()
     try:
         profile = build(json.loads(args.connection.read_text(encoding='utf-8-sig')),
-                        args.client, args.certificate, args.public_key)
+                        args.client, args.certificate, args.public_key, args.skip_asset_hashes)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, 'w', encoding='utf-8') as dest:
