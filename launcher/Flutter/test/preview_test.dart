@@ -671,6 +671,35 @@ void main() {
     expect(actions, ['close']);
   });
 
+  testWidgets('backup launcher update closes window for restart', (tester) async {
+    final fake = FakeCore()..launcherRestart = true;
+    fake.state.addAll({
+      'hasLauncherUpdate': true,
+      'phase': 'error',
+      'canLogin': false,
+    });
+    final actions = <String>[];
+    const channel = MethodChannel('dnf90.preview/window');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      actions.add(call.method);
+      return null;
+    });
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      ),
+    );
+    await start(tester, controller: LauncherController(client: fake));
+    await tester.tap(find.byKey(const Key('backup-download')));
+    await tester.pumpAndSettle();
+    expect(fake.calls, ['initialize', 'backupDownload', 'updateLauncher']);
+    expect(fake.launcherArguments, {'uiPid': pid});
+    expect(actions, ['close']);
+  });
+
   testWidgets('manual launcher failure is visible and can be retried', (
     tester,
   ) async {

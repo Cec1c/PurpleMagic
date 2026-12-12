@@ -190,6 +190,10 @@ class _PreviewHomeState extends State<PreviewHome> {
     if (await model.beginUpdate() && mounted) await windowAction('close');
   }
 
+  Future<void> _useBackupDownload() async {
+    if (await model.useBackupDownload() && mounted) await windowAction('close');
+  }
+
   Future<void> _setAutoUpdate(bool enabled) async {
     try {
       await model.save(check: enabled);
@@ -986,7 +990,7 @@ class _PreviewHomeState extends State<PreviewHome> {
                     model.phase == UpdatePhase.error ||
                     model.phase == UpdatePhase.downloading &&
                         model.downloadBytesPerSec < 65536))
-              _link('切换备用源', model.useBackupDownload, key: 'backup-download'),
+              _link('切换备用源', _useBackupDownload, key: 'backup-download'),
           ],
         ),
         const SizedBox(height: 9),

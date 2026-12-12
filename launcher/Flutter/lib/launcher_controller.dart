@@ -430,17 +430,18 @@ class LauncherController extends ChangeNotifier {
     }
   }
 
-  Future<void> useBackupDownload() async {
+  Future<bool> useBackupDownload() async {
     try {
       final previous = _lastDownload;
       await client.call('backupDownload');
       await previous;
-      await beginUpdate();
+      return await beginUpdate();
     } catch (error) {
       if (!_disposed) {
         message = error.toString().replaceFirst('Bad state: ', '');
         notifyListeners();
       }
+      return false;
     }
   }
 
