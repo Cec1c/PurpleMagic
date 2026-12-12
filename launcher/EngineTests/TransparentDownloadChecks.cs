@@ -336,6 +336,27 @@ internal static class TransparentDownloadChecks
         }
         check(calls.SequenceEqual(new[] { "auto", "auto", "backup", "primary", "backup" }), "two primary failures select backup; unavailable blob does not poison later files");
         check(new DownloadSession().Select("auto", first.Files[0].Sha256, small.Length) == "auto", "restarting launcher resets automatic sticky selection");
+        var baiduSession = new DownloadSession(); var connectionFailures = 0;
+        DownloadSummary? failedSummary = null;
+        using (var cancel = new CancellationTokenSource())
+        using (var client = Client((r, _) => {
+            if (Gateway(r)) return Ready(Redirect("cdn.baidupcs.com"));
+            connectionFailures++;
+            throw new HttpRequestException("fixture connection failure before response headers");
+        }, new() { Summary = summary => failedSummary = summary }, baiduSession, new() {
+            Delay = (_, ct) => {
+                if (connectionFailures == 2) cancel.Cancel();
+                return Task.Delay(1, ct);
+            }
+        })) {
+            var error = await Fails(() => client.DownloadContent(first, first.Files[0], Path.Combine(root, "baidu-connect.part"), null, cancel.Token));
+            check(error is OperationCanceledException && connectionFailures == 2 && failedSummary?.Retries == 2,
+                "Baidu connection failure fixture stops after two retries without response headers");
+            check(failedSummary?.ProviderSlot == "backup" && failedSummary.ProviderHost == "cdn.baidupcs.com",
+                "Baidu connection failures retain provider slot and host in download summary");
+            check(baiduSession.Select("auto", second.Files[0].Sha256, second.Files[0].Length) == "auto",
+                "two Baidu connection failures do not make later files sticky backup");
+        }
         var manualCalls = 0;
         using (var client = Client((r, _) => { manualCalls++; return Ready(new(HttpStatusCode.ServiceUnavailable)); }, new() { SourcePreference = "backup" })) {
             var error = await Fails(() => client.DownloadContent(first, first.Files[0], Path.Combine(root, "manual.part"), null, default));

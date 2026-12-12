@@ -53,7 +53,9 @@ internal sealed class CloudRoute(Uri entry, HttpClient gateway, HttpClient cloud
                     using (response) {
                         if (hop >= 4 || response.Headers.Location is not { } location || !Uri.TryCreate(current, location, out var next))
                             throw new InvalidDataException("下载跳转无效或超过限制。");
-                        requireProvider(next); current = next; provider = true; continue;
+                        requireProvider(next);
+                        Host = next.IdnHost; Channel = IsBaidu ? "百度备用" : "天翼直链";
+                        current = next; provider = true; continue;
                     }
                 }
                 if (provider) { resolved = current; Host = current.IdnHost; Channel = IsBaidu ? "百度备用" : "天翼直链"; }
