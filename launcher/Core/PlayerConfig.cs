@@ -127,7 +127,13 @@ public static class LaunchErrors
         112 => "磁盘空间不足。请为客户端和登录器当前目录所在磁盘释放空间后重试。",
         _ => "请核对客户端路径和核心文件，点击「更改」选择完整客户端目录后重新检查更新。"
     });
-    public static string EarlyExit(uint code) => $"游戏启动后提前退出（错误码 0x{code:X8}）：" + (code switch {
+    public static string EarlyExit(uint code) => $"游戏启动后提前退出（错误码 0x{code:X8}）：" + ExitAdvice(code);
+    public static string RuntimeExit(uint code, TimeSpan uptime)
+    {
+        var minutes = Math.Max(1, (int)Math.Round(uptime.TotalMinutes));
+        return $"游戏运行约 {minutes} 分钟后异常退出（错误码 0x{code:X8}）：" + ExitAdvice(code);
+    }
+    internal static string ExitAdvice(uint code) => (code switch {
         0xC0000135 => "缺少运行所需的 DLL。请安装发行说明中的运行库，并检查更新和隔离记录。",
         0xC000007B => "程序或 DLL 的格式、位数不匹配。请重新检查更新并安装匹配的运行库，勿混用其他客户端的 DLL。",
         0xC0000005 => "发生内存访问违规。请导出本次诊断包，检查客户端完整性及第三方插件兼容性。",

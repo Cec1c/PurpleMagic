@@ -55,13 +55,13 @@ internal static class DoctorUdp
         using var request=new HttpRequestMessage(HttpMethod.Post,c.Profile.ApiUrl.TrimEnd('/')+"/api/diagnostics/netcheck") {
             Content=JsonContent.Create(new DoctorUdpRequest(grant?.Read_token??"",grant?.Correlation_id??""),DoctorJson.Default.DoctorUdpRequest)};
         using var response=await (transport??api.Http).SendAsync(request,System.Net.Http.HttpCompletionOption.ResponseHeadersRead,token);
-        if(response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.NotImplemented)return DoctorText.Skip(id,title,"服务端未支持 UDP 探针，已跳过。");
+        if(response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.NotImplemented)return DoctorText.Card(id,title,"info","当前服务端未启用 UDP 探针（正常现象，不影响游玩）。");
         if(response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)return DoctorText.Skip(id,title,"服务端探针繁忙，已跳过。");
         response.EnsureSuccessStatusCode();
         await using var stream=await response.Content.ReadAsStreamAsync(token);using var body=new MemoryStream();
         var buffer=new byte[2048];int n;while((n=await stream.ReadAsync(buffer,token))>0){if(body.Length+n>16384)throw new InvalidDataException();body.Write(buffer,0,n);}
         var g=Decode(body.ToArray(),DateTimeOffset.UtcNow);
-        if(!g.enabled)return DoctorText.Skip(id,title,"服务端未启用探针，已跳过。");
+        if(!g.enabled)return DoctorText.Card(id,title,"info","当前服务端未启用 UDP 探针（正常现象，不影响游玩）。");
         // Signed profile is the sole destination authority. No endpoint field is accepted in Grant JSON.
         if(!IPAddress.TryParse(c.Profile.GameHost,out var host))throw new InvalidDataException();
         return await Probe(g,host,token);

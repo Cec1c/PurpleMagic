@@ -97,11 +97,13 @@ public sealed class LauncherBundleDownloader : IDisposable
         catch (OperationCanceledException) when (cancel.IsCancellationRequested)
         { throw new OperationCanceledException("登录器下载已取消，可继续下载。", cancel); }
         catch (OperationCanceledException)
-        { throw new IOException("登录器下载超时，可继续下载。"); }
+        { throw new DownloadUnavailableException("登录器下载超时，可继续下载。"); }
         // Do not expose signed CDN query strings through HTTP exception messages or inner exceptions.
         catch (DownloadUnavailableException) { throw; }
-        catch (HttpRequestException) { throw new IOException("登录器下载连接失败，可继续下载。"); }
-        catch (IOException) { throw new IOException("登录器下载未完成，可继续下载。"); }
+        catch (HttpRequestException) { throw new DownloadUnavailableException("登录器下载连接失败，可继续下载。"); }
+        catch (IOException error) when (CloudTransfer.IsLocalStorageIO(error))
+        { throw new IOException(LaunchErrors.Win32(error.HResult & 0xffff), error.HResult); }
+        catch (IOException) { throw new DownloadUnavailableException("登录器下载未完成，可继续下载。"); }
     }
 
     // Uses the existing content partial-file name, so a 0.2.8 download can resume
@@ -129,8 +131,10 @@ public sealed class LauncherBundleDownloader : IDisposable
         catch (InvalidDataException) { ChunkMap.Delete(partial); throw new InvalidDataException("资源下载未通过校验，已丢弃临时文件。"); }
         catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { throw CloudTransfer.Unavailable(false); }
         catch (DownloadUnavailableException) { throw; }
-        catch (HttpRequestException) { throw new IOException("资源下载连接失败，可继续下载。"); }
-        catch (IOException) { throw new IOException("资源下载中断，可继续下载。"); }
+        catch (HttpRequestException) { throw new DownloadUnavailableException("资源下载连接失败，可继续下载。"); }
+        catch (IOException error) when (CloudTransfer.IsLocalStorageIO(error))
+        { throw new IOException(LaunchErrors.Win32(error.HResult & 0xffff), error.HResult); }
+        catch (IOException) { throw new DownloadUnavailableException("资源下载中断，可继续下载。"); }
     }
 
     private Uri ValidateRelease(BundleRelease release)

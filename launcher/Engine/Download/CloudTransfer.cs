@@ -6,6 +6,9 @@ namespace Dnf90.Launcher;
 internal sealed class CloudTransfer(HttpClient gateway, HttpClient cloud, Action<Uri> requireProvider,
     bool cloudOnly, DownloadTiming timing, TimeSpan idleTimeout, DownloadEngineOptions options, DownloadSession session)
 {
+    internal static bool IsLocalStorageIO(IOException io) =>
+        ((uint)io.HResult >> 16) == 0x8007 && (io.HResult & 0xffff) is 32 or 33 or 39 or 112;
+
     internal async Task Download(Uri entry, string hash, long size, string partial, string file,
         Action<long>? byteProgress, Action<DownloadProgress> progress, CancellationToken cancel)
     {
@@ -69,6 +72,7 @@ internal sealed class CloudTransfer(HttpClient gateway, HttpClient cloud, Action
                     if (!await SafeFiles.Matches(partial, size, hash, token)) throw new InvalidDataException("资源摘要不匹配。");
                     Verified(); return;
                 } catch (InvalidDataException) { throw; }
+                catch (IOException error) when (IsLocalStorageIO(error)) { throw; }
                 catch (Exception error) when (error is IOException or HttpRequestException or OperationCanceledException) {
                     token.ThrowIfCancellationRequested();
                     var failure = error as TransferFailure ?? new TransferFailure(route.Host != "", slow: monitor.Slow);

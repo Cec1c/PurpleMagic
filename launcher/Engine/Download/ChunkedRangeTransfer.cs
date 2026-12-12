@@ -14,7 +14,7 @@ internal static class ChunkedRangeTransfer
             FileOptions.Asynchronous | FileOptions.RandomAccess);
         if (RandomAccess.GetLength(file) != map.Size) {
             var drive = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(map.Partial))!);
-            if (drive.AvailableFreeSpace < map.Size + 64L * 1024 * 1024) throw new IOException("下载暂存空间不足。");
+            if (drive.AvailableFreeSpace < map.Size + 64L * 1024 * 1024) throw new IOException("下载暂存空间不足。", unchecked((int)0x80070070));
             RandomAccess.SetLength(file, map.Size); RandomAccess.FlushToDisk(file);
             map.Save();
         }

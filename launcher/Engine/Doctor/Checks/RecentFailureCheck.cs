@@ -18,8 +18,14 @@ internal static class RecentFailureCheck
         var storage=new DiagnosticStorage(Path.Combine(c.StateRoot,"diagnostics","logs"));
         var clip=c.Diagnostics.Clips.FirstOrDefault();
         if(clip is not null&&storage.ReadArchive(clip.SessionId) is { } archive) {
-            foreach(var row in archive.Tail.Where(IsFailure).TakeLast(3))
-                messages.Add(row.Reason=="process_exited"&&row.Fields.GetValueOrDefault("exit_code")?.Value is { } code?ServerS5A3.LaunchErrors.EarlyExit(unchecked((uint)(long)code)):"最近记录："+row.Reason);
+            foreach(var row in archive.Tail.Where(IsFailure).TakeLast(3)) {
+                if(row.Reason=="process_exited"&&row.Fields.GetValueOrDefault("exit_code")?.Value is { } code) {
+                    var exitCode=unchecked((uint)(long)code);
+                    messages.Add(DateTimeOffset.TryParse(archive.Index.Summary.Integrity?.ProcessCreatedUtc,out var createdUtc)&&
+                        DateTimeOffset.TryParse(row.Utc,out var exitUtc)&&exitUtc-createdUtc>TimeSpan.FromSeconds(15)
+                        ? ServerS5A3.LaunchErrors.RuntimeExit(exitCode,exitUtc-createdUtc) : ServerS5A3.LaunchErrors.EarlyExit(exitCode));
+                } else messages.Add("最近记录："+row.Reason);
+            }
             if(archive.Index.Summary.Context?.Fields.GetValueOrDefault("party_udp_rejected_source")?.Value is { } rejected&&long.TryParse(rejected,out var n)&&n>0) messages.Add("服务端曾拒绝异源 UDP 数据。");
         }
         return DoctorText.Card("12_recent","最近失败与服务端回溯",messages.Count>0?"error":"passed",messages.Count>0?string.Join("\n",messages):"当前可读日志中未发现近期失败证据。","export_bundle");

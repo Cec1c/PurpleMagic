@@ -95,6 +95,7 @@ internal static class TransparentDownloadChecks
     {
         root = Path.Combine(root, "transparent-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
+        await UserErrors(root, check);
         string Partial() => Path.Combine(root, Guid.NewGuid().ToString("N") + ".part");
         var data = Data(5 * Block); var release = Release(data); var file = release.Files[0];
         var defaults = JsonSerializer.Deserialize("{}", WireJson.Default.Preferences)!;
@@ -234,6 +235,43 @@ internal static class TransparentDownloadChecks
         check(reset, "aggregate recovered speed clears consecutive counters");
         var fields = DiagnosticService.TransferFields(new("/private/name?signature=fixture", "primary", "https://cdn.example.test/path?signature=fixture", true, 4800, 2, 3, "complete"));
         check(fields["file"].Reason == "resource" && fields["provider_host"].Reason == "" && fields["retries"].Value == 3, "diagnostic summary excludes paths query strings and credentials before queueing");
+    }
+    private static async Task UserErrors(string root, Action<bool,string> check)
+    {
+        check(LauncherEngine.FormatUserError(new IOException("下载暂存空间不足。"))=="下载暂存空间不足。", "managed Chinese disk guidance reaches UI unchanged");
+        foreach(var code in new[]{32,33,39,112}) {
+            var error=new IOException("fixture system IO",unchecked((int)0x80070000)|code);
+            check(LauncherEngine.FormatUserError(error)==LaunchErrors.Win32(code is 39 or 112?112:code), "native file error guidance: "+code);
+        }
+        check(LauncherEngine.FormatUserError(new IOException("io")).StartsWith("文件无法读写"), "unclassified English IO keeps filesystem fallback");
+        var data=Data(1024); var release=Release(data);
+        foreach(var code in new[]{32,33,39,112}) {
+            var session=new DownloadSession();var calls=0;DownloadSummary? summary=null;
+            using var client=Client((r,_)=> {
+                if(Gateway(r))return Ready(Redirect());
+                calls++;return Ready(Payload(r,data));
+            },new(){Summary=value=>summary=value},session);
+            var error=await Fails(()=>client.DownloadContent(release,release.Files[0],Path.Combine(root,"local-"+code+".part"),bytes=> { if(bytes>0)throw new IOException("private-path?signature=private-fixture",unchecked((int)0x80070000)|code); },default));
+            check(calls==1&&summary?.Retries==0&&session.Select("auto",release.Files[0].Sha256,data.Length)=="auto",
+                "local storage IO does not retry or switch provider: "+code);
+            check(error.HResult==(unchecked((int)0x80070000)|code)&&error.InnerException is null&&
+                !error.Message.Contains("private")&&LauncherEngine.FormatUserError(error)==LaunchErrors.Win32(code is 39 or 112?112:code),
+                "real content transfer preserves local IO HRESULT and exposes only safe guidance: "+code);
+        }
+        foreach(var kind in new[]{"connection","interrupted","timeout"}) {
+            using var client=Client(async (r,ct)=> {
+                if(Gateway(r))return Redirect();
+                if(kind=="connection")throw new HttpRequestException("https://cloudcube.wuxi.cn/file?signature=private-fixture");
+                if(kind=="timeout") {await Task.Delay(Timeout.Infinite,ct);throw new Exception("unreachable");}
+                var response=Payload(r,data);response.Content=new StreamContent(new BodyStream([]));
+                response.Content.Headers.ContentLength=data.Length;return response;
+            },timing:new(){Budget=TimeSpan.FromMilliseconds(250),Delay=(_,ct)=>Task.Delay(1,ct)});
+            var error=await Fails(()=>client.DownloadContent(release,release.Files[0],Path.Combine(root,kind+".part"),null,default));
+            var message=LauncherEngine.FormatUserError(error);
+            check(error is DownloadUnavailableException&&message==error.Message&&message.Contains("云")&&
+                !message.Contains("文件无法读写")&&!message.Contains("signature")&&error.InnerException is null,
+                "real content transfer keeps safe Chinese network guidance: "+kind);
+        }
     }
     private static async Task Recovery(string root, byte[] data, Action<bool, string> check)
     {
