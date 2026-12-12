@@ -32,6 +32,56 @@ func providerResponse() *http.Response {
 	v.Header.Set("Location", "https://cdn.baidupcs.com/synthetic")
 	return v
 }
+
+func TestHasIdentityDuringConcurrentResolution(t *testing.T) {
+	r := fixture(t)
+	hash := strings.Repeat("a", 64)
+	entered, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	r.client.Transport = transport(func(q *http.Request) (*http.Response, error) {
+		if q.Method == "HEAD" {
+			return providerResponse(), nil
+		}
+		if calls.Add(1) == 1 {
+			close(entered)
+		}
+		select {
+		case <-release:
+			return metadata(q), nil
+		case <-q.Context().Done():
+			return nil, q.Context().Err()
+		}
+	})
+	done := make(chan error, 1)
+	go func() { _, err := r.Resolve(context.Background(), hash, 123, false); done <- err }()
+	<-entered
+	var wg sync.WaitGroup
+	for i := 0; i < 64; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if !r.Has(hash, 123) || r.Has(hash, 124) || r.Has(strings.ToUpper(hash), 123) || r.Has(strings.Repeat("b", 64), 123) {
+				t.Error("Has accepted a different hash/size or rejected the registered identity")
+			}
+		}()
+	}
+	checked := make(chan struct{})
+	go func() { wg.Wait(); close(checked) }()
+	select {
+	case <-checked:
+	case <-time.After(time.Second):
+		t.Error("Has waited for provider I/O")
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	<-checked
+	if calls.Load() != 1 {
+		t.Fatal("registry lookup triggered network resolution")
+	}
+}
+
 func TestResourceIsolationUnifiedFlightAndCancellation(t *testing.T) {
 	r := fixture(t)
 	a, b, c := moreArtifacts(r)
