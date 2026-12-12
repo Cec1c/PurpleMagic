@@ -979,6 +979,14 @@ class _PreviewHomeState extends State<PreviewHome> {
                 model.pauseOrResume,
                 key: 'pause-update',
               ),
+            if (model.updatesEnabled &&
+                (model.hasUpdate || model.hasLauncherUpdate) &&
+                model.downloadSourcePreference != 'backup' &&
+                (model.phase == UpdatePhase.paused ||
+                    model.phase == UpdatePhase.error ||
+                    model.phase == UpdatePhase.downloading &&
+                        model.downloadBytesPerSec < 65536))
+              _link('切换备用源', model.useBackupDownload, key: 'backup-download'),
           ],
         ),
         const SizedBox(height: 9),
@@ -1002,7 +1010,7 @@ class _PreviewHomeState extends State<PreviewHome> {
           message: model.message,
           child: Text(
             model.total > 0 && !model.canLogin
-                ? '${(model.downloaded / 1048576).toStringAsFixed(1)} / ${(model.total / 1048576).toStringAsFixed(1)} MiB · ${model.message}'
+                ? '${(model.downloaded / 1048576).toStringAsFixed(1)} / ${(model.total / 1048576).toStringAsFixed(1)} MiB · ${model.transferDetails.isEmpty ? '' : '${model.transferDetails} · '}${model.message}'
                 : model.message,
             key: const Key('main-status-message'),
             maxLines: 1,
@@ -1437,20 +1445,69 @@ class _PreviewHomeState extends State<PreviewHome> {
                         ),
                       ],
                     ),
-                    if (model.updatesEnabled) SwitchListTile(
-                      key: const Key('auto-update'),
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('自动更新', style: TextStyle(fontSize: 13)),
-                      subtitle: const Text(
-                        '启动时更新登录器和客户端文件，登录器更新后自动重启',
-                        style: TextStyle(fontSize: 11, color: muted),
+                    if (model.updatesEnabled) ...[
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final entry in const {
+                            'auto': '自动',
+                            'primary': '天翼优先',
+                            'backup': '百度备用',
+                          }.entries)
+                            ChoiceChip(
+                              key: Key('download-source-${entry.key}'),
+                              label: Text(
+                                entry.value,
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                              selected:
+                                  model.downloadSourcePreference == entry.key,
+                              onSelected: model.busy || !model.connected
+                                  ? null
+                                  : (_) => model.preferences(
+                                      downloadSource: entry.key,
+                                    ),
+                            ),
+                        ],
                       ),
-                      value: model.autoUpdate,
-                      onChanged: model.busy || !model.connected
-                          ? null
-                          : _setAutoUpdate,
-                      activeThumbColor: gold,
-                    ),
+                      SwitchListTile(
+                        key: const Key('cloud-download-proxy'),
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text(
+                          '云盘下载遵循系统代理',
+                          style: TextStyle(fontSize: 13),
+                        ),
+                        subtitle: const Text(
+                          '仅用于云盘下载，账号登录保持直连',
+                          style: TextStyle(fontSize: 11, color: muted),
+                        ),
+                        value: model.useSystemProxyForCloudDownload,
+                        onChanged: model.busy || !model.connected
+                            ? null
+                            : (v) => model.preferences(cloudProxy: v),
+                        activeThumbColor: gold,
+                      ),
+                    ],
+                    if (model.updatesEnabled)
+                      SwitchListTile(
+                        key: const Key('auto-update'),
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text(
+                          '自动更新',
+                          style: TextStyle(fontSize: 13),
+                        ),
+                        subtitle: const Text(
+                          '启动时更新登录器和客户端文件，登录器更新后自动重启',
+                          style: TextStyle(fontSize: 11, color: muted),
+                        ),
+                        value: model.autoUpdate,
+                        onChanged: model.busy || !model.connected
+                            ? null
+                            : _setAutoUpdate,
+                        activeThumbColor: gold,
+                      ),
                     SwitchListTile(
                       key: const Key('reduced-effects'),
                       contentPadding: EdgeInsets.zero,

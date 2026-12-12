@@ -30,6 +30,10 @@ public sealed class LauncherEngine : IDisposable
     private Bootstrap? bootstrap;
     private byte[]? envelope;
     private Preferences preferences = new();
+    private readonly DownloadSession downloadSession = new();
+    private bool forceRefreshNextDownload;
+    private long downloadBytesPerSec;
+    private string activeDownloadChannel = "";
     private ContentFile[] plan = [];
     private string clientVersion = "";
     private bool clientDirectoryValid;
@@ -106,11 +110,38 @@ public sealed class LauncherEngine : IDisposable
         State = new(phase, message, total == 0 ? 0 : Math.Clamp((double)current / total, 0, 1), current, total,
             !busy && phase != "paused" && plan.Length == 0 && clientDirectoryValid && SupportsContent(Profile), plan.Length != 0,
             bootstrap?.Launcher is { } b && b.BuildFlavor == LauncherBuild.Flavor && System.Version.Parse(b.Version) > System.Version.Parse(VersionText),
-            Profile.IsLocalDirect ? "本机直连" : bootstrap?.Content?.SourceId ?? "本服批准源", bootstrap?.Content?.Version ?? "", preferences, bootstrap?.News ?? []) { UpdatesEnabled = !Profile.IsLocalDirect, ClientVersion = clientVersion, ServerProfile = Profile.ClientSpec.Id, RegistrationEnabled = !Profile.ClientSpec.IsS5A9 || !string.IsNullOrEmpty(Profile.RegistrationUrl), PasswordChangeEnabled = !Profile.ClientSpec.IsS5A9, QQBindingEnabled = root.EnableQQBinding, RequireQQBinding = Profile.RequireQQBinding, AntiCheatEnabled = LauncherBuild.AntiCheat && Profile.AntiCheat is { Enabled: true }, LegacySingleFileEntry = legacySingleFileEntry };
+            Profile.IsLocalDirect ? "本机直连" : bootstrap?.Content?.SourceId ?? "本服批准源", bootstrap?.Content?.Version ?? "", preferences, bootstrap?.News ?? []) { DownloadBytesPerSec = phase == "downloading" ? downloadBytesPerSec : 0, ActiveDownloadChannel = activeDownloadChannel, UpdatesEnabled = !Profile.IsLocalDirect, ClientVersion = clientVersion, ServerProfile = Profile.ClientSpec.Id, RegistrationEnabled = !Profile.ClientSpec.IsS5A9 || !string.IsNullOrEmpty(Profile.RegistrationUrl), PasswordChangeEnabled = !Profile.ClientSpec.IsS5A9, QQBindingEnabled = root.EnableQQBinding, RequireQQBinding = Profile.RequireQQBinding, AntiCheatEnabled = LauncherBuild.AntiCheat && Profile.AntiCheat is { Enabled: true }, LegacySingleFileEntry = legacySingleFileEntry };
         Changed?.Invoke(State);
     }
     private void RefreshClientVersion() => clientVersion = InstalledClientVersion.Read(preferences.ClientDirectory, root, bootstrap);
-    public void Pause() => download?.Cancel();
+    public void Pause() { forceRefreshNextDownload = true; download?.Cancel(); }
+    private DownloadEngineOptions DownloadOptions(Action<DownloadProgress>? progress = null) => new()
+    {
+        SourcePreference = preferences.DownloadSourcePreference,
+        UseSystemProxyForCloud = preferences.UseSystemProxyForCloudDownload,
+        ForceInitialRefresh = forceRefreshNextDownload,
+        Progress = progress,
+        Summary = diagnostics.DownloadTransfer
+    };
+    private void DownloadProgress(DownloadProgress progress, long total, string? message = null)
+    {
+        downloadBytesPerSec = progress.BytesPerSecond; activeDownloadChannel = progress.Channel;
+        Emit("downloading", message ?? "正在下载 " + progress.File, progress.Bytes, total);
+    }
+    // Pause first, then join the active operation before changing options or releasing its transaction.
+    public async Task UseBackupDownload()
+    {
+        var phase = State.Phase;
+        if (phase is not ("downloading" or "paused" or "error") || !State.HasUpdate && !State.HasLauncherUpdate)
+            throw new InvalidOperationException("当前没有可切换的下载。");
+        Pause();
+        await operation.WaitAsync();
+        try {
+            preferences = preferences with { DownloadSourcePreference = "backup" };
+            SafeFiles.Atomic(Path.Combine(stateRoot, "preferences.json"), JsonSerializer.SerializeToUtf8Bytes(preferences, WireJson.Default.Preferences));
+            Emit(plan.Length > 0 ? "paused" : "ready", "已切换百度备用线路，可继续下载。", State.Downloaded, State.Total);
+        } finally { operation.Release(); }
+    }
     internal static bool SupportsContent(PlayerProfile profile) =>
         (string.IsNullOrEmpty(profile.MinimumLauncherVersion) ||
          System.Version.Parse(VersionText) >= System.Version.Parse(profile.MinimumLauncherVersion)) &&
@@ -133,8 +164,8 @@ public sealed class LauncherEngine : IDisposable
     {
         if (!await operation.WaitAsync(0)) throw new InvalidOperationException("已有操作正在进行。");
         try { return await UpdateLauncherCore(uiPid); }
-        catch (OperationCanceledException) { Emit("ready", "登录器更新已取消，可手动重试。"); return false; }
-        catch { Emit("error", "登录器更新未完成，请查看提示。"); throw; }
+        catch (OperationCanceledException) { forceRefreshNextDownload = true; Emit("ready", "登录器更新已取消，可手动重试。"); return false; }
+        catch { forceRefreshNextDownload = true; Emit("error", "登录器更新未完成，请查看提示。"); throw; }
         finally { download = null; operation.Release(); }
     }
     private async Task<bool> UpdateLauncherCore(int uiPid)
@@ -152,8 +183,9 @@ public sealed class LauncherEngine : IDisposable
         var package = Path.Combine(work, "bundle.zip"); using var api = new PlayerApi(root); api.Http.Timeout = Timeout.InfiniteTimeSpan;
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(30)); download = timeout;
         Emit("downloading", "正在下载登录器完整更新包…", 0, release.Size);
-        using var delivery = new LauncherBundleDownloader(root, root.RequiresCloudRedirect(bootstrap?.Profile), root.EffectiveCloudDownloadHosts(bootstrap?.Profile));
-        var cachedPackage = await delivery.Download(release, Path.Combine(stateRoot, "bundle-downloads"), count => Emit("downloading", "正在下载登录器完整更新包…", count, release.Size), timeout.Token);
+        using var delivery = new LauncherBundleDownloader(root, DownloadOptions(p => DownloadProgress(p, release.Size, "正在下载登录器完整更新包…")), downloadSession, root.RequiresCloudRedirect(bootstrap?.Profile), root.EffectiveCloudDownloadHosts(bootstrap?.Profile));
+        var cachedPackage = await delivery.Download(release, Path.Combine(stateRoot, "bundle-downloads"), null, timeout.Token);
+        forceRefreshNextDownload = false;
         File.Copy(cachedPackage, package, false);
         download = null;
         RequireNoGames();
@@ -189,10 +221,11 @@ public sealed class LauncherEngine : IDisposable
         }
         catch (OperationCanceledException)
         {
+            forceRefreshNextDownload = true;
             Emit(State.HasUpdate && !State.HasLauncherUpdate ? "paused" : "ready", "自动更新已暂停，可手动重试。", State.Downloaded, State.Total);
             return false;
         }
-        catch { Emit("error", "自动更新未完成，可手动重试。", State.Downloaded, State.Total); throw; }
+        catch { forceRefreshNextDownload = true; Emit("error", "自动更新未完成，可手动重试。", State.Downloaded, State.Total); throw; }
         finally { download = null; operation.Release(); }
     }
     public async Task SavePreferences(Preferences value)
@@ -200,6 +233,7 @@ public sealed class LauncherEngine : IDisposable
         if (!await operation.WaitAsync(0)) throw new InvalidOperationException("当前操作完成后再修改设置。");
         try
         {
+            new DownloadEngineOptions { SourcePreference = value.DownloadSourcePreference }.Validate();
             if (value.Diagnostics?.ProblemType is not (null or "auto" or "quests" or "interaction" or "connection" or "performance")) throw new InvalidDataException("诊断问题类型无效。");
             if (value.Diagnostics is { AttachCrashDebugger: true, HasConsent: false }) throw new InvalidOperationException("请先阅读并同意闪退抓栈说明。");
             if (value.Account.Length > 64 || value.ClientDirectory.Length > 1000) throw new InvalidDataException("设置内容过长。");
@@ -326,8 +360,8 @@ public sealed class LauncherEngine : IDisposable
         {
             EnsureValidClientDirectory(); RequireNoGames(); await CheckCore(); await InstallContent();
         }
-        catch (OperationCanceledException) { Emit("paused", "下载已暂停，点击继续会保留已下载的断点。", State.Downloaded, State.Total); }
-        catch (Exception error) { diagnostics.Failure("update_error", error); Emit("error", "更新未完成，已保留当前版本与可恢复记录。", State.Downloaded, State.Total); throw; }
+        catch (OperationCanceledException) { forceRefreshNextDownload = true; Emit("paused", "下载已暂停，点击继续会保留已下载的断点。", State.Downloaded, State.Total); }
+        catch (Exception error) { forceRefreshNextDownload = true; diagnostics.Failure("update_error", error); Emit("error", "更新未完成，已保留当前版本与可恢复记录。", State.Downloaded, State.Total); throw; }
         finally { download = null; operation.Release(); }
     }
     private async Task InstallContent()
@@ -339,16 +373,11 @@ public sealed class LauncherEngine : IDisposable
         RequireNoGames();
         using var transaction = new FileTransaction(clientDirectory); transaction.Recover();
         using var client = ContentUpdater.Client(content); using var cancel = new CancellationTokenSource(TimeSpan.FromHours(6)); download = cancel;
-        using var delivery = new LauncherBundleDownloader(root with { ApiUrl = content.Endpoint, CertificateSha256 = content.CertificateSha256 }, root.RequiresCloudRedirect(bootstrap?.Profile), root.EffectiveCloudDownloadHosts(bootstrap?.Profile));
-        var total = plan.Sum(ContentUpdater.TransferSize); long finished = 0;
-        for (int i = 0; i < plan.Length; i++)
-        {
-            var file = plan[i]; var lastUpdate = Stopwatch.StartNew();
-            Emit("downloading", "正在下载 " + file.Path, finished, total);
-            await ContentUpdater.PrepareFile(client, content, file, Path.Combine(stateRoot, "downloads"), transaction.Stage(i), bytes =>
-            { if (lastUpdate.ElapsedMilliseconds >= 80) { Emit("downloading", "正在下载 " + file.Path, finished + bytes, total); lastUpdate.Restart(); } }, cancel.Token, delivery);
-            finished += ContentUpdater.TransferSize(file);
-        }
+        using var delivery = new LauncherBundleDownloader(root with { ApiUrl = content.Endpoint, CertificateSha256 = content.CertificateSha256 }, DownloadOptions(), downloadSession, root.RequiresCloudRedirect(bootstrap?.Profile), root.EffectiveCloudDownloadHosts(bootstrap?.Profile));
+        var total = plan.Sum(ContentUpdater.TransferSize);
+        await ContentUpdater.PrepareAll(client, content, plan, Path.Combine(stateRoot, "downloads"), transaction.Stage,
+            progress => DownloadProgress(progress, total), cancel.Token, delivery);
+        forceRefreshNextDownload = false;
         cancel.Token.ThrowIfCancellationRequested(); download = null; RequireNoGames();
         clientVersion = "";
         Emit("installing", "正在提交更新，保留恢复记录…", total, total);
@@ -580,6 +609,7 @@ public sealed class LauncherEngine : IDisposable
     public static string FormatUserError(Exception error) => error switch
     {
         AccountApiException => error.Message,
+        DownloadUnavailableException => error.Message,
         Win32Exception native => LaunchErrors.Win32(native.NativeErrorCode),
         UnauthorizedAccessException => LaunchErrors.Win32(5),
         HttpRequestException => "无法连接服务器或证书验证失败。请检查网络和后台配置。",

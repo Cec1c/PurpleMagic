@@ -109,14 +109,14 @@ internal static class DirectLinkChecks
             var window = new DownloadRateWindow(new()); var triggered = false;
             for (var second = 0; second <= 26; second++) {
                 var slow = window.Observe(TimeSpan.FromSeconds(second), (long)rate * 1024 * second, 1024 * 1024);
-                if (second < 25) check(!slow, "warmup plus full sliding window cannot cancel early");
+                if (second < 20) check(!slow, "warmup plus full sliding window cannot cancel early");
                 triggered |= slow;
             }
-            check(triggered == (rate == 16), "monotonic rate window handles " + rate + " KiB/s threshold");
+            check(triggered == (rate < 64), "monotonic rate window handles " + rate + " KiB/s threshold");
         }
         var burst = new DownloadRateWindow(new()); var tail = new DownloadRateWindow(new());
         for (var second = 0; second <= 40; second++) {
-            check(!burst.Observe(TimeSpan.FromSeconds(second), second / 5 * 5L * 64 * 1024, 1024 * 1024), "chunk bursts above average threshold are not mistaken for stalls");
+            check(!burst.Observe(TimeSpan.FromSeconds(second), second / 5 * 5L * 128 * 1024, 1024 * 1024), "chunk bursts above average threshold are not mistaken for stalls");
             check(!tail.Observe(TimeSpan.FromSeconds(second), second, 512 * 1024), "small remaining tail is exempt from low-speed switching");
         }
         var fastMonitor = Fast with { Warmup = TimeSpan.FromMilliseconds(30), Window = TimeSpan.FromMilliseconds(100), Interval = TimeSpan.FromMilliseconds(10) };

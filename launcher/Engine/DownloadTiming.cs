@@ -5,8 +5,8 @@ namespace Dnf90.Launcher;
 
 internal sealed record DownloadTiming
 {
-    internal TimeSpan Warmup { get; init; } = TimeSpan.FromSeconds(10);
-    internal TimeSpan Window { get; init; } = TimeSpan.FromSeconds(15);
+    internal TimeSpan Warmup { get; init; } = TimeSpan.FromSeconds(8);
+    internal TimeSpan Window { get; init; } = TimeSpan.FromSeconds(12);
     internal TimeSpan Interval { get; init; } = TimeSpan.FromSeconds(1);
     internal TimeSpan Budget { get; init; } = TimeSpan.FromMinutes(30);
     internal Func<TimeSpan, CancellationToken, Task> Delay { get; init; } = Task.Delay;
@@ -36,6 +36,24 @@ internal sealed class DownloadRateWindow(DownloadTiming timing)
         while (samples.Count > 1 && samples.ElementAt(1).Time <= elapsed - timing.Window) samples.Dequeue();
         var first = samples.Peek(); var span = elapsed - first.Time;
         return span >= timing.Window && remaining > 512 * 1024 &&
-            (bytes - first.Bytes) / span.TotalSeconds < 32 * 1024;
+            (bytes - first.Bytes) / span.TotalSeconds < 64 * 1024;
+    }
+}
+
+// Reset only continuous-failure counters, never the absolute attempt/deadline budget.
+internal sealed class DownloadRecoveryWindow
+{
+    private TimeSpan previous, healthySince;
+    private long previousBytes;
+    private bool healthy;
+    internal bool Observe(TimeSpan elapsed, long bytes)
+    {
+        var seconds = (elapsed - previous).TotalSeconds;
+        var fast = seconds > 0 && (bytes - previousBytes) / seconds >= 128 * 1024;
+        if (!fast) healthy = false;
+        else if (!healthy) { healthy = true; healthySince = previous; }
+        previous = elapsed; previousBytes = bytes;
+        if (!healthy || elapsed - healthySince < TimeSpan.FromSeconds(10)) return false;
+        healthySince = elapsed; return true;
     }
 }
