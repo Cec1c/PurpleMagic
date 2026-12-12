@@ -29,6 +29,42 @@ internal static class DoctorTests
             Removes++; State = State with { Rules = State.Rules.Where(r => r.Name != rule.Name).ToArray() }; return Task.CompletedTask;
         }
     }
+    private static void RecentExitArchives(DoctorContext context, Action<bool,string> check)
+    {
+        var started=DateTimeOffset.UtcNow.AddMinutes(-120);
+        foreach(var seconds in new[]{6900,5,15,16,-1}) {
+            var id=Guid.NewGuid().ToString("N"); var job=DiagnosticChecks.Job(id);
+            var created=started.ToString("O"); var ended=started.AddSeconds(seconds).ToString("O");
+            var summary=job.Summary with {Integrity=new(id,id,123,created,1,2,created,ended)};
+            var journal=new DiagnosticJournal();
+            journal.Add(new(1,created,0,"identity","fixture",id,0,"ok",[],"session_start"));
+            journal.Add(new(2,ended,Math.Max(0,seconds*1000),"event","process",id,0,"ok",new(){["exit_code"]=new(0xC0000005)},"process_exited"));
+            var state=Path.Combine(context.StateRoot,"exit-"+seconds);
+            var storage=new DiagnosticStorage(Path.Combine(state,"diagnostics","logs"));
+            storage.Save(job with {Summary=summary,Lines=[],StartedUtc=created,EndedUtc=ended,
+                Archive=journal.Snapshot(new(summary,created,ended,2,Math.Max(0,seconds*1000),journal.EventBytes,6))});
+            var card=RecentFailureCheck.Check(context with {StateRoot=state,Diagnostics=context.Diagnostics with {Clips=storage.List()}});
+            var expected=seconds>15?$"游戏运行约 {(seconds==6900?115:1)} 分钟后异常退出":"游戏启动后提前退出";
+            check(card.Message.Contains(expected)&&card.Message.Contains("0xC0000005")&&
+                (seconds<=15||!card.Message.Contains("游戏启动后提前退出")), "doctor12 archived process lifetime determines runtime or early exit: "+seconds);
+        }
+    }
+    private static async Task ProbeBudgets(Action<bool,string> check)
+    {
+        var service=new DoctorService();
+        var fast=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        service.Changed+=()=> {if(service.Latest?.Cards.Any(c=>c.Id=="fast")==true)fast.TrySetResult();};
+        var watch=Stopwatch.StartNew();
+        var scan=service.Run([new("fast","fast",_=>Task.FromResult(new DoctorCard("fast","fast","passed","",[]))),
+            ..new[]{"03_security","04_firewall"}.Select(id=>new DoctorCheck(id,id,async token=> {
+                await Task.Delay(2200,token);return new(id,id,"passed","",[]);
+            }))]);
+        await fast.Task.WaitAsync(TimeSpan.FromSeconds(1));
+        check(!scan.IsCompleted,"doctor fast result is published while system probes are still running");
+        var report=await scan;
+        check(report.Cards.All(c=>c.Status=="passed")&&watch.Elapsed<TimeSpan.FromSeconds(5),
+            "doctor security/firewall tolerate startup beyond old budget and run concurrently");
+    }
     internal static async Task Run(string temporary, Action<bool,string> check)
     {
         void Reject(Action action, string label) { try { action(); } catch (Exception e) when (e is InvalidDataException or IOException or InvalidOperationException or JsonException or UnauthorizedAccessException) { check(true, label); return; } throw new Exception("accepted: " + label); }
@@ -54,13 +90,26 @@ internal static class DoctorTests
         check(legacyCard.Status=="info" && legacyCard.Message.Contains("非必须") && legacyCard.Message.Contains("可直接正常游玩"), "doctor01 legacy entry is optional information, not a fault");
         check(before.SequenceEqual(Directory.GetFiles(client,"*",SearchOption.AllDirectories)), "doctor01 no write probe files created");
         check(PathAndFilesCheck.PathCheck(ctx with {ClientDirectory=""}).Status=="error", "doctor01 empty directory error");
-        check(PathAndFilesCheck.Files(ctx, default).Status=="warning", "doctor02 quick size scan never claims fresh SHA verification");
+        check(PathAndFilesCheck.Files(ctx, default).Status=="info", "doctor02 quick size scan never claims fresh SHA verification");
         using(var pvf = new FileStream(Path.Combine(client,"Script.pvf"),FileMode.Open,FileAccess.ReadWrite,FileShare.None))
-            check(PathAndFilesCheck.Files(ctx, default).Status=="warning", "doctor02 locked large content is not opened or hashed");
+            check(PathAndFilesCheck.Files(ctx, default).Status=="info", "doctor02 locked large content is not opened or hashed");
         check(PathAndFilesCheck.Files(ctx with {Content=content with {Files=[content.Files[0] with {Length=1},content.Files[1]]}},default).Status=="error", "doctor02 signed size mismatch red");
+        var cacheReport=Path.Combine(state,"content-check.txt");
+        File.WriteAllText(cacheReport, profile.ExeSha256+"\n"+profile.PvfSha256);
+        File.SetLastWriteTimeUtc(cacheReport, DateTime.UtcNow.AddSeconds(1));
+        using(var pvf = new FileStream(Path.Combine(client,"Script.pvf"),FileMode.Open,FileAccess.ReadWrite,FileShare.None)) {
+            var cached=PathAndFilesCheck.Files(ctx,default);
+            check(cached.Status=="passed" && cached.Actions.Contains("repair_client"), "doctor02 cached signature history passes size check without opening locked PVF and keeps repair action");
+        }
+        File.SetLastWriteTimeUtc(cacheReport, DateTime.UtcNow.AddDays(-1));
+        check(PathAndFilesCheck.Files(ctx,default).Status=="info", "doctor02 stale signature history remains informational");
+        var pendingJournal=Path.Combine(client,".dnf90-update","journal.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(pendingJournal)!); File.WriteAllText(pendingJournal,"{}");
+        check(PathAndFilesCheck.Files(ctx,default).Status=="warning", "doctor02 incomplete transaction still warns");
+        File.Delete(pendingJournal);
         check(SecurityAndDefenderCheck.Describe(new(false,false,false,false)).Status=="skipped", "doctor03 unavailable WMI/Defender skipped");
         check(SecurityAndDefenderCheck.Describe(new(true,true,true,false)).Status=="error", "doctor03 quarantine evidence red");
-        check(SecurityAndDefenderCheck.Describe(new(true,true,false,true)).Status=="warning", "doctor03 third party antivirus guidance");
+        check(SecurityAndDefenderCheck.Describe(new(true,true,false,true)).Status=="info", "doctor03 third party antivirus guidance");
         check(FirewallCheck.Describe(new(false,[])).Status=="warning", "doctor04 missing allow rule warning");
         check(FirewallCheck.Describe(new(true,[])).Actions.Length==0, "doctor04 GPO prevents auto-fix action");
         check(RuntimeAndProcessCheck.Runtime().Id=="05_runtime", "doctor05 runtime check returns concrete OS result");
@@ -86,6 +135,8 @@ internal static class DoctorTests
         check(!RecentFailureCheck.IsFailure(caught), "doctor12 handled first chance exception is not a crash");
         check(RecentFailureCheck.IsFailure(caught with {Evidence=caught.Evidence! with {Native=caught.Evidence!.Native! with {Exception=native with {FirstChance=false}}}}), "doctor12 unhandled exception is a crash");
 
+        RecentExitArchives(ctx, check);
+        await ProbeBudgets(check);
         var service = new DoctorService(); var slow = new TaskCompletionSource<DoctorCard>(TaskCreationOptions.RunContinuationsAsynchronously); var calls=0;
         DoctorCheck[] checks = [new("slow","slow",_=>{Interlocked.Increment(ref calls);return slow.Task;}),new("ok","ok",_=>Task.FromResult(new DoctorCard("ok","ok","passed","",[])))];
         var watch=Stopwatch.StartNew(); var first=service.Run(checks); var second=service.Run(checks);
@@ -231,7 +282,10 @@ internal static class DoctorTests
         reject(()=>DoctorUdp.Decode(JsonSerializer.SerializeToUtf8Bytes(grant with {expires_utc=DateTimeOffset.UtcNow.AddSeconds(-1).ToString("O")},DoctorJson.Default.DoctorUdpGrant),DateTimeOffset.UtcNow),"doctor UDP expired grant rejected");
         foreach(var code in new[]{HttpStatusCode.NotFound,HttpStatusCode.NotImplemented,HttpStatusCode.TooManyRequests,HttpStatusCode.ServiceUnavailable,HttpStatusCode.OK}) {
             using var http=new HttpClient(new HttpFixture(()=>new(code){Content=new StringContent("{\"version\":1,\"enabled\":false,\"disabled_reason\":\"server_disabled\"}")}));
-            check((await DoctorUdp.Check(ctx,default,http)).Status=="skipped","doctor UDP unsupported/disabled/busy HTTP skipped: "+(int)code);
+            var card=await DoctorUdp.Check(ctx,default,http);
+            var disabled=code is HttpStatusCode.NotFound or HttpStatusCode.NotImplemented or HttpStatusCode.OK;
+            check(card.Status==(disabled?"info":"skipped"),"doctor UDP disabled is informational; busy remains skipped: "+(int)code);
+            if(disabled) check(card.Message=="当前服务端未启用 UDP 探针（正常现象，不影响游玩）。", "doctor UDP disabled message explains normal availability");
         }
         using(var http=new HttpClient(new HttpFixture(()=>new(HttpStatusCode.OK){Content=new StringContent(new string('x',16385))})))
             await rejectAsync(()=>DoctorUdp.Check(ctx,default,http),"doctor UDP HTTP response byte bound");

@@ -14,14 +14,14 @@ internal sealed class DoctorSingleFlight
                 return DoctorText.Skip(check.Id, check.Title, "上一次系统检查仍未结束，已跳过重复请求。");
             task = active[check.Id] = Task.Run(async () => {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timeout.CancelAfter(check.Id is "03_security" or "04_firewall" ? 1450 : 1800);
+            timeout.CancelAfter(check.Id is "03_security" or "04_firewall" ? 4500 : 1800);
             try { return await check.Run(timeout.Token); }
             catch (Exception) { return DoctorText.Skip(check.Id, check.Title); }
             });
         }
         void Remove() { lock (gate) if (active.GetValueOrDefault(check.Id) == task) active.Remove(check.Id); }
         _ = task.ContinueWith(_ => Remove(), TaskScheduler.Default);
-        try { return await task.WaitAsync(TimeSpan.FromMilliseconds(check.Id is "03_security" or "04_firewall" ? 1500 : 1950), token); }
+        try { return await task.WaitAsync(TimeSpan.FromMilliseconds(check.Id is "03_security" or "04_firewall" ? 5000 : 1950), token); }
         catch (Exception) { return DoctorText.Skip(check.Id, check.Title); }
         finally { if (task.IsCompleted) Remove(); }
     }

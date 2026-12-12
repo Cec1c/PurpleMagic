@@ -305,7 +305,7 @@ internal sealed class DiagnosticService : IDisposable
                         Record(s, r.Type, r.Module, r.Fields, r.Quality, r.ReadMs, r.Reason, observedTime: r.MonotonicMs, observedUtc: r.Utc, evidence: r.Evidence, context: r.Context);
                 }
             }
-            s.ContextFeed ??= new(s.Id, "launch_binding_unavailable");
+            s.ContextFeed ??= new(s.Id, !options.HasConsent ? "consent_not_granted" : "launch_binding_unavailable");
             launchAttempts.Remove(loginAttempt);
             sessions.Add(s); managed[process.Identity.Pid] = process.Identity; SaveRegistry();
             var snap = s.ContextFeed.Snapshot();

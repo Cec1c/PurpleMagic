@@ -47,7 +47,9 @@ internal static class PathAndFilesCheck
         }
         if(File.Exists(System.IO.Path.Combine(c.ClientDirectory,".dnf90-update","journal.json")))
             return DoctorText.Card(id,title,"warning","存在未完成更新事务，请先恢复。","clean_cache");
-        return DoctorText.Card(id,title,"warning",cached?"大小正常，有上次校验记录；当前摘要尚未深度复核。":"大小快速检查通过；尚无可复用的签名校验记录。","repair_client");
+        return cached
+            ? DoctorText.Card(id,title,"passed","核心文件大小正常，与上次签名校验记录一致；如需深度复核摘要可按需执行修复。","repair_client")
+            : DoctorText.Card(id,title,"info","大小快速检查通过；尚无可复用的上次签名校验记录，可按需运行修复深度复核。","repair_client");
     }
     [DllImport("kernel32.dll",EntryPoint="CreateFileW",CharSet=CharSet.Unicode,SetLastError=true)]
     private static extern SafeFileHandle CreateFile(string path,uint access,uint share,nint security,uint creation,uint flags,nint template);

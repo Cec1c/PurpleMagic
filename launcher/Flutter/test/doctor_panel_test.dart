@@ -182,6 +182,37 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('Doctor normal files security firewall and disabled UDP stay calm', (tester) async {
+    final core = DoctorCore();
+    core.report['cards'] = [
+      for (final entry in {'02_files': 'passed', '03_security': 'info', '04_firewall': 'passed', '11_udp': 'info'}.entries)
+        {'id': entry.key, 'title': entry.key, 'status': entry.value, 'message': '正常检查结果', 'actions': <String>[]},
+    ];
+    await start(tester, core);
+    expect(find.text('说明'), findsNWidgets(2));
+    for (final text in tester.widgetList<Text>(find.text('说明'))) {
+      expect(text.style?.color, const Color(0xff9fc5e8));
+    }
+    expect(find.text('需要处理'), findsNothing);
+    expect(find.text('需要留意'), findsNothing);
+    expect(find.text('无法检查 · 跳过'), findsNothing);
+    expect(find.text('已通过 2 项'), findsOneWidget);
+    expect(find.byKey(const Key('doctor-card-02_files')), findsNothing);
+    expect(find.byKey(const Key('doctor-card-04_firewall')), findsNothing);
+    for (final id in ['03_security', '11_udp']) {
+      final card = find.byKey(Key('doctor-card-$id'));
+      expect(card, findsOneWidget);
+      expect(find.descendant(of: card, matching: find.byIcon(Icons.info_outline)), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const Key('doctor-passed')), matching: card), findsNothing);
+    }
+    await tester.ensureVisible(find.byKey(const Key('doctor-passed')));
+    await tester.tap(find.byKey(const Key('doctor-passed')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('doctor-card-02_files')), findsOneWidget);
+    expect(find.byKey(const Key('doctor-card-04_firewall')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Doctor orders error warning skipped and folds passed checks', (
     tester,
   ) async {

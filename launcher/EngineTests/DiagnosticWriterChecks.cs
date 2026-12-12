@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
 using System.Threading.Channels;
@@ -30,12 +31,41 @@ internal static class DiagnosticWriterChecks
 
     internal static async Task Run(string temp, Action<bool, string> check)
     {
+        await ConsentReason(temp, check);
         await CorruptArchive(temp, check);
         await RetryOrdering(temp, check, sameSequence: false, expireRetry: true);
         await RetryOrdering(temp, check, sameSequence: true, expireRetry: true);
         await RetryOrdering(temp, check, sameSequence: true, expireRetry: false);
     }
 
+    private static async Task ConsentReason(string temp, Action<bool,string> check)
+    {
+        if(!OperatingSystem.IsWindows())return;
+        var client=Path.Combine(temp,"consent-reason-client");Directory.CreateDirectory(client);
+        foreach(var file in Directory.GetFiles(AppContext.BaseDirectory))File.Copy(file,Path.Combine(client,Path.GetFileName(file)));
+        var executable=Path.Combine(client,"DNF.exe");File.Copy(Environment.ProcessPath!,executable);
+        foreach(var consent in new[]{0,DiagnosticOptions.CurrentConsent}) {
+            using var child=Process.Start(new ProcessStartInfo(executable){UseShellExecute=false,RedirectStandardInput=true,RedirectStandardOutput=true,CreateNoWindow=true,ArgumentList={"--diagnostic-process-child"}})!;
+            try {
+                _=await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                using var service=new DiagnosticService(Path.Combine(temp,"consent-reason-"+consent));
+                service.Configure(new(true,ConsentVersion:consent),client,"",0);service.Track(child,executable);
+                var deadline=Environment.TickCount64+10000;
+                while(!service.Status.Instances.Any(i=>i.Pid==child.Id&&i.Selected)||service.Status.Clips.Length==0) {
+                    if(Environment.TickCount64>deadline)throw new TimeoutException("consent fixture process binding");
+                    await Task.Delay(50);
+                }
+                var id=service.Status.Instances.Single(i=>i.Pid==child.Id).Id;
+                var exported=await service.Export(id,Path.Combine(temp,"consent-reason-"+consent+".zip")).WaitAsync(TimeSpan.FromSeconds(5));
+                using var manifest=JsonDocument.Parse(DiagnosticChecks.Entry(exported.Path,"manifest.json"));
+                DiagnosticContextPolicy.CheckJson(manifest.RootElement);
+                var reason=manifest.RootElement.GetProperty("summary").GetProperty("context").GetProperty("reason").GetString();
+                check(reason==(consent==0?"consent_not_granted":"launch_binding_unavailable"), "real bound process ZIP distinguishes absent consent from absent login binding: "+consent);
+            } finally {
+                if(!child.HasExited){child.StandardInput.WriteLine("exit");try{await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));}catch(TimeoutException){child.Kill();await child.WaitForExitAsync();}}
+            }
+        }
+    }
     private static async Task CorruptArchive(string temp, Action<bool, string> check)
     {
         var root = Path.Combine(temp, "writer-corrupt"); var logs = Path.Combine(root, "diagnostics", "logs");
