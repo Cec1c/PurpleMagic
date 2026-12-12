@@ -121,6 +121,14 @@ func decode(resp *http.Response, value any) error {
 	return nil
 }
 
+// Has checks the registered immutable identity without resolving a provider URL.
+func (r *Resolver) Has(sha256Hex string, expectedSize int64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	a, ok := r.artifacts[sha256Hex]
+	return ok && a.Size == expectedSize
+}
+
 // Cache access never holds a lock across provider I/O or credential persistence.
 func (r *Resolver) Resolve(ctx context.Context, hash string, size int64, fresh bool) (string, error) {
 	if err := ctx.Err(); err != nil {

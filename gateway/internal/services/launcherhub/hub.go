@@ -46,7 +46,7 @@ type persisted struct {
 type Hub struct {
 	bridgeLimiter *bridgeLimiter
 	openlist      *openlistdelivery.Resolver
-	baidu         *baidudelivery.Resolver
+	baidu         baiduArtifactResolver
 	cfg           Config
 	key           *rsa.PrivateKey
 	profile       Profile

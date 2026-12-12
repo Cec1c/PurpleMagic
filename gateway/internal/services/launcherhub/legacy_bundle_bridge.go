@@ -137,6 +137,9 @@ type bridgeWriter struct {
 func (w *bridgeWriter) Header() http.Header { return w.output.Header() }
 func (w *bridgeWriter) WriteHeader(status int) {
 	w.Header().Set("Cache-Control", "private, no-store")
+	if status != http.StatusOK && status != http.StatusPartialContent {
+		w.Header().Del(cloudProviderUsedHeader)
+	}
 	w.output.WriteHeader(status)
 }
 func (w *bridgeWriter) Write(p []byte) (int, error) {
@@ -170,5 +173,6 @@ func (h *Hub) bridgeBundle(w http.ResponseWriter, r *http.Request, serve func(ht
 	}
 	defer b.release()
 	log.Printf("legacy-bundle-bridge action=serve")
+	w.Header().Set(cloudProviderUsedHeader, "bridge")
 	serve(&bridgeWriter{output: w, limiter: b, ctx: r.Context()})
 }
