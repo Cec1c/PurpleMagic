@@ -88,6 +88,77 @@ void main() {
     expect(tester.takeException(), isNull);
   }
 
+  testWidgets(
+    'download telemetry shows rate and channel without changing logical source',
+    (tester) async {
+      final core = FakeCore();
+      final model = LauncherController(client: core);
+      await start(tester, controller: model);
+      core.state.addAll({
+        'phase': 'downloading',
+        'downloaded': 44564480,
+        'total': 117859942,
+        'canLogin': false,
+        'downloadBytesPerSec': 5033164,
+        'activeDownloadChannel': '天翼直链',
+        'message': '正在下载 Script.pvf',
+      });
+      core.emit();
+      await tester.pump();
+      expect(find.textContaining('4.8 MiB/s · 天翼直链'), findsOneWidget);
+      expect(model.source, '本服批准源');
+      await screenshot(tester, 'transparent-download-progress');
+    },
+  );
+
+  testWidgets(
+    'download source and proxy settings persist with unrelated preferences',
+    (tester) async {
+      final core = FakeCore();
+      final model = LauncherController(client: core);
+      await start(tester, controller: model);
+      expect(model.downloadSourcePreference, 'auto');
+      expect(model.useSystemProxyForCloudDownload, false);
+      await tester.tap(find.byKey(const Key('settings')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('download-source-backup')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('cloud-download-proxy')));
+      await tester.pumpAndSettle();
+      await model.save(effects: true);
+      expect(
+        (core.state['preferences'] as Map)['downloadSourcePreference'],
+        'backup',
+      );
+      expect(
+        (core.state['preferences'] as Map)['useSystemProxyForCloudDownload'],
+        true,
+      );
+      expect(model.downloadSourcePreference, 'backup');
+      await screenshot(tester, 'transparent-download-settings');
+    },
+  );
+
+  testWidgets('backup action waits for cancelled operation before continuing', (
+    tester,
+  ) async {
+    final core = FakeCore();
+    final model = LauncherController(client: core);
+    await start(tester, controller: model);
+    core.state.addAll({'hasUpdate': true, 'canLogin': false});
+    core.emit();
+    final updating = model.beginUpdate();
+    await tester.pump();
+    final switching = model.useBackupDownload();
+    await tester.pump();
+    expect(core.calls.where((c) => c == 'update').length, 2);
+    expect(model.downloadSourcePreference, 'backup');
+    core.finishUpdate();
+    await updating;
+    await switching;
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('legacy entry preserves real ready and error status messages', (tester) async {
     final core = FakeCore();
     core.state['legacySingleFileEntry'] = true;
@@ -838,6 +909,7 @@ void main() {
       await tester.tap(find.byKey(const Key('settings')));
       await tester.pumpAndSettle();
       await screenshot(tester, 'settings-reset');
+      await tester.ensureVisible(find.byKey(const Key('reset-game-config')));
       await tester.tap(find.byKey(const Key('reset-game-config')));
       await tester.pumpAndSettle();
       expect(find.textContaining('账号名'), findsOneWidget);
@@ -847,6 +919,7 @@ void main() {
       await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
       expect(fake.calls, isNot(contains('resetGameConfiguration')));
+      await tester.ensureVisible(find.byKey(const Key('reset-game-config')));
       await tester.tap(find.byKey(const Key('reset-game-config')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('confirm-reset-config')));
@@ -881,6 +954,7 @@ void main() {
       fake.state['phase'] = 'ready';
       fake.emit();
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('reset-game-config')));
       await tester.tap(find.byKey(const Key('reset-game-config')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('confirm-reset-config')));
@@ -1020,6 +1094,13 @@ class FakeCore extends CoreClient {
             'backupPath': r'C:\Fixture\DNF\DNF.cfg.fixture.bak',
           },
         };
+      case 'backupDownload':
+        state['phase'] = 'paused';
+        (state['preferences'] as Map)['downloadSourcePreference'] = 'backup';
+        updating?.complete({'ok': true});
+        updating = null;
+        emit();
+        return {'ok': true, 'state': state};
       case 'preferences':
         if (args!.containsKey('password')) {
           throw StateError('Password must not be persisted');

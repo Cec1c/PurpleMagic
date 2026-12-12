@@ -90,6 +90,11 @@ public static class ContentUpdater
         }
         if (!await SafeFiles.Matches(partial, size, hash, cancel)) { File.Delete(partial); throw new InvalidDataException("下载摘要不匹配，已丢弃损坏负载。"); }
     }
+    internal static Task PrepareAll(HttpClient client, ContentRelease release, ContentFile[] plan, string cache,
+        Func<int, string> stageForIndex, Action<DownloadProgress> progress, CancellationToken cancel, LauncherBundleDownloader delivery) =>
+        ContentTransferQueue.Run(plan, (index, file, report, token) => PrepareFile(client, release, file, cache,
+            stageForIndex(index), report, token, delivery), () => delivery.ActiveChannel, progress, cancel);
+
     public static async Task PrepareFile(HttpClient client, ContentRelease release, ContentFile file, string cache, string stage, Action<long>? progress, CancellationToken cancel, LauncherBundleDownloader? delivery = null)
     {
         var hash = file.Compression == "gzip" ? file.BlobSha256 : file.Sha256;

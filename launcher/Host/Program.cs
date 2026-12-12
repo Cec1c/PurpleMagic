@@ -76,6 +76,7 @@ async Task Dispatch(Request request)
                 Respond(new(request.Id, true, State: engine.State, Restart: restart)); return;
             case "update": await engine.UpdateContent(); break;
             case "pause": engine.Pause(); break;
+            case "backupDownload": await engine.UseBackupDownload(); break;
             case "preferences": await engine.SavePreferences(request.Args.Deserialize(WireJson.Default.Preferences) ?? throw new InvalidDataException()); break;
             case "register": await engine.Register(request.Args.Deserialize(WireJson.Default.Credentials) ?? throw new InvalidDataException()); break;
             case "login": await engine.Login(request.Args.Deserialize(WireJson.Default.Credentials) ?? throw new InvalidDataException()); break;

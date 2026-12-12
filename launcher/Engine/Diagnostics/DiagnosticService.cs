@@ -163,6 +163,31 @@ internal sealed class DiagnosticService : IDisposable
             }, critical: kind == "business_disconnect"));
         });
     }
+    internal static Dictionary<string, DiagnosticField> TransferFields(DownloadSummary summary)
+    {
+        var file = Path.GetFileName(summary.File.Replace('\\', '/'));
+        if (!System.Text.RegularExpressions.Regex.IsMatch(file, "^[a-zA-Z0-9_.-]{1,120}$")) file = "resource";
+        var host = summary.ProviderHost;
+        if (host.Length > 253 || !System.Text.RegularExpressions.Regex.IsMatch(host, "^[a-zA-Z0-9.-]+$") || System.Net.IPAddress.TryParse(host, out _)) host = "";
+        return new() {
+            ["file"] = new(null, Reason: file),
+            ["provider_slot"] = new(null, Reason: summary.ProviderSlot is "primary" or "backup" or "direct" ? summary.ProviderSlot : "unknown"),
+            ["provider_host"] = new(null, Reason: host),
+            ["chunked"] = new(summary.Chunked ? 1 : 0),
+            ["avg_kbps"] = new(Math.Max(0, summary.AverageKbps)),
+            ["slow_switches"] = new(Math.Clamp(summary.SlowSwitches, 0, 20)),
+            ["retries"] = new(Math.Clamp(summary.Retries, 0, 20)),
+            ["status"] = new(null, Reason: summary.Status is "complete" or "cancelled" or "timeout" ? summary.Status : "failed")
+        };
+    }
+    internal void DownloadTransfer(DownloadSummary summary)
+    {
+        var fields = TransferFields(summary); // Project before queueing; signed URLs never enter the diagnostic mailbox.
+        Post(() => {
+            if (!options.Enabled || launcher is null) return;
+            Record(launcher, "event", "launcher", fields, "ok", 0, "download_transfer");
+        });
+    }
     public void Event(string code, double durationMs = 0, double? number = null, Exception? exception = null)
     {
         if (!EventCodes.Contains(code)) return;
@@ -177,7 +202,7 @@ internal sealed class DiagnosticService : IDisposable
                 launchAttempts[attempt] = launcher;
                 foreach (var old in launchAttempts.Keys.Order().Take(Math.Max(0, launchAttempts.Count - 2)).ToArray()) launchAttempts.Remove(old);
                 foreach (var record in earlier) {
-                    if (record.Reason is "metadata_verified" or "update_complete" or "update_error") {
+                    if (record.Reason is "metadata_verified" or "update_complete" or "update_error" or "download_transfer") {
                         var fields = new Dictionary<string, DiagnosticField>(record.Fields) { ["attempt"] = new(attempt) };
                         Record(launcher, record.Type, record.Module, fields, record.Quality, record.ReadMs, record.Reason, observedTime: record.MonotonicMs, observedUtc: record.Utc, evidence: record.Evidence);
                     }

@@ -56,6 +56,8 @@ if (args.Length == 2 && args[0] == "--doctor-check") {
 if (args.Length == 1 && args[0] == "--diagnostic-process-child") { DiagnosticChecks.ProcessChild(); return; }
 if (args.Length == 1 && args[0] == "--socket-fixture-child") { await DiagnosticsChecks.SocketFixtureChild(); return; }
 
+if (args is ["--transparent-download-check", var transferRoot]) { var count = 0; await TransparentDownloadChecks.Run(transferRoot, (ok, label) => { if (!ok) throw new Exception(label); count++; Console.WriteLine("PASS " + label); }); Console.WriteLine($"{count} transparent download checks passed"); return; }
+
 if (args is ["--directlink-check", var directRoot]) { Directory.CreateDirectory(directRoot); var count = 0; await DirectLinkChecks.Run(directRoot, (ok, label) => { if (!ok) throw new Exception(label); count++; Console.WriteLine("PASS " + label); }); Console.WriteLine($"{count} directlink checks passed"); return; }
 
 var passed = 0;
@@ -80,6 +82,7 @@ try
     await CloudHostChecks.Run(temp, Check);
     await LauncherBundleDownloadChecks.Run(temp, root, Check);
     await ContentDirectDownloadChecks.Run(temp, root, Check);
+    await TransparentDownloadChecks.Run(temp, Check);
     await GameConfigurationChecks.Run(temp, root, Check, RejectAsync);
     await AutomaticUpdateChecks.Run(temp, root, Check);
     BundleFailureChecks.Run(temp, Check);

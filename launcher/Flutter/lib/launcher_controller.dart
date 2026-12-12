@@ -192,6 +192,9 @@ class LauncherController extends ChangeNotifier {
   UpdatePhase phase = UpdatePhase.ready;
   double progress = 0;
   int downloaded = 0, total = 0;
+  int downloadBytesPerSec = 0;
+  String activeDownloadChannel = '', downloadSourcePreference = 'auto';
+  bool useSystemProxyForCloudDownload = false;
   bool reducedEffects = false, autoUpdate = true, canLogin = false;
   bool hasUpdate = false, hasLauncherUpdate = false, connected = false;
   String source = '本服批准源', message = '正在连接登录器核心…', version = '';
@@ -324,6 +327,8 @@ class LauncherController extends ChangeNotifier {
     };
     progress = (state['progress'] as num?)?.toDouble() ?? 0;
     downloaded = (state['downloaded'] as num?)?.toInt() ?? 0;
+    downloadBytesPerSec = (state['downloadBytesPerSec'] as num?)?.toInt() ?? 0;
+    activeDownloadChannel = state['activeDownloadChannel'] as String? ?? '';
     total = (state['total'] as num?)?.toInt() ?? 0;
     canLogin = state['canLogin'] == true;
     hasUpdate = state['hasUpdate'] == true;
@@ -342,6 +347,10 @@ class LauncherController extends ChangeNotifier {
     account = prefs['account'] as String? ?? '';
     rememberAccount = prefs['rememberAccount'] != false;
     autoUpdate = prefs['autoCheck'] != false;
+    downloadSourcePreference =
+        prefs['downloadSourcePreference'] as String? ?? 'auto';
+    useSystemProxyForCloudDownload =
+        prefs['useSystemProxyForCloudDownload'] == true;
     reducedEffects = prefs['reducedEffects'] == true;
     final diagnosticPrefs = prefs['diagnostics'] as Map<String, dynamic>? ?? {};
     diagnosticsEnabled = diagnosticPrefs['enabled'] != false;
@@ -363,7 +372,15 @@ class LauncherController extends ChangeNotifier {
     await client.call('health', {'path': path});
   }
 
-  Future<bool> automaticUpdate() async {
+  Future<void> _lastDownload = Future<void>.value();
+  Future<bool> _trackDownload(Future<bool> Function() run) {
+    final operation = run();
+    _lastDownload = operation.then<void>((_) {}, onError: (Object _) {});
+    return operation;
+  }
+
+  Future<bool> automaticUpdate() => _trackDownload(_automaticUpdateCore);
+  Future<bool> _automaticUpdateCore() async {
     if (_disposed || !connected || !autoUpdate || busy) return false;
     _automaticUpdating = true;
     notifyListeners();
@@ -394,7 +411,8 @@ class LauncherController extends ChangeNotifier {
     }
   }
 
-  Future<bool> beginUpdate() async {
+  Future<bool> beginUpdate() => _trackDownload(_beginUpdateCore);
+  Future<bool> _beginUpdateCore() async {
     if (busy || !connected) return false;
     try {
       if (hasLauncherUpdate) return await updateLauncher();
@@ -412,8 +430,32 @@ class LauncherController extends ChangeNotifier {
     }
   }
 
+  Future<void> useBackupDownload() async {
+    try {
+      final previous = _lastDownload;
+      await client.call('backupDownload');
+      await previous;
+      await beginUpdate();
+    } catch (error) {
+      if (!_disposed) {
+        message = error.toString().replaceFirst('Bad state: ', '');
+        notifyListeners();
+      }
+    }
+  }
+
+  String get transferDetails => [
+    if (downloadBytesPerSec > 0)
+      '${(downloadBytesPerSec / 1048576).toStringAsFixed(1)} MiB/s',
+    if (activeDownloadChannel.isNotEmpty) activeDownloadChannel,
+  ].join(' · ');
+
   void pauseOrResume() {
-    unawaited(_background(phase == UpdatePhase.paused ? 'update' : 'pause'));
+    if (phase == UpdatePhase.paused) {
+      unawaited(beginUpdate());
+    } else {
+      unawaited(_background('pause'));
+    }
   }
 
   Future<void> save({
@@ -427,6 +469,8 @@ class LauncherController extends ChangeNotifier {
     int? diagnosticConsent,
     int? antiCheatConsent,
     String? problemType,
+    String? downloadSource,
+    bool? cloudProxy,
   }) async {
     await client.call('preferences', {
       'clientDirectory': directory ?? clientDirectory,
@@ -434,6 +478,9 @@ class LauncherController extends ChangeNotifier {
       'rememberAccount': remember ?? rememberAccount,
       'autoCheck': check ?? autoUpdate,
       'reducedEffects': effects ?? reducedEffects,
+      'downloadSourcePreference': downloadSource ?? downloadSourcePreference,
+      'useSystemProxyForCloudDownload':
+          cloudProxy ?? useSystemProxyForCloudDownload,
       'antiCheatConsentVersion': antiCheatConsent ?? antiCheatConsentVersion,
       'diagnostics': {
         'enabled': diagnosticEnabled ?? diagnosticsEnabled,
@@ -444,9 +491,19 @@ class LauncherController extends ChangeNotifier {
     });
   }
 
-  void preferences({bool? effects, bool? check}) {
+  void preferences({
+    bool? effects,
+    bool? check,
+    String? downloadSource,
+    bool? cloudProxy,
+  }) {
     unawaited(
-      save(effects: effects, check: check).catchError((Object error) {
+      save(
+        effects: effects,
+        check: check,
+        downloadSource: downloadSource,
+        cloudProxy: cloudProxy,
+      ).catchError((Object error) {
         if (!_disposed) {
           message = error.toString().replaceFirst('Bad state: ', '');
           notifyListeners();
@@ -503,7 +560,8 @@ class LauncherController extends ChangeNotifier {
     await _accountCall(register ? 'register' : 'login', account, password);
   }
 
-  Future<bool> updateLauncher() async {
+  Future<bool> updateLauncher() => _trackDownload(_updateLauncherCore);
+  Future<bool> _updateLauncherCore() async {
     final result = await client.call('updateLauncher', {'uiPid': pid});
     return result['restart'] == true;
   }
