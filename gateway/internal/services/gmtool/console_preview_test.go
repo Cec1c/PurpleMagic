@@ -204,6 +204,8 @@ func TestConsoleInteractivePreview(t *testing.T) {
 		check(os.WriteFile(configPath, raw, 0600))
 		return
 	}
+	routes, err := newLocalConsoleHandler(s, localConsoleDist)
+	check(err)
 	addr := os.Getenv("GM_CONSOLE_PREVIEW_ADDR")
 	host, _, err := net.SplitHostPort(addr)
 	check(err)
@@ -212,7 +214,6 @@ func TestConsoleInteractivePreview(t *testing.T) {
 	}
 	ln, err := net.Listen("tcp", addr)
 	check(err)
-	routes := s.routes()
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
 			http.Redirect(w, r, "/console/#players", http.StatusFound)
