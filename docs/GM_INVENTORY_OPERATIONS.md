@@ -89,12 +89,6 @@ PlayerGateway --config gateway.json --init-management-schema
 
 ```text
 python gateway/scripts/test_mysql.py
-python scripts/verify_gateway_inventory.py
-python scripts/verify_gateway_account_inventory.py
-python scripts/verify_gateway_shared_resources.py
-python scripts/verify_gateway_equipped.py
-python scripts/verify_gateway_pets.py
-python scripts/verify_gateway_artifacts.py
 ```
 
 共享资源另覆盖单／双分片的首次创建与回执失败回滚、两角色同时补入空槽、12 槽原子初始化、缺失与零数量记录版本冲突、数量越界及 PVF 定义缺失拒绝；浏览器覆盖清空后重放不重发、再次补入和跨角色读取。
@@ -104,3 +98,5 @@ python scripts/verify_gateway_artifacts.py
 宠物另覆盖单／双分片的成长版本冲突、背包与出战宠物联合删除、成长保存和回执失败回滚、物理编号重复及并发竞争。游戏穿戴构造器回归核对专用行和编号；错误坐标、缺失成长记录及重复关联均拒绝。网页验证详情、关联删除预览、重放、重载、流水、其余宠物保持和出战指针清除。
 
 宠物装备另覆盖游戏Move产物与管理投影一致、单／双分片期限联动、背包独立修改、关联版本冲突、错配拒绝、混合宠物批次及末尾失败/后置在线回滚、并发只成功一次。网页核对颜色记录、期限前后值、双颜色删除、其他宠物保持、回执重放与分页流水。
+
+当前回归入口为 `python gateway/scripts/test_mysql.py` 与 `npm --prefix gm-console test`。本页旧前端浏览器验收结果为历史记录，对应脚本已移入 Git 历史；当前界面与预览方式见 [GM Console](../gm-console/README.md)。

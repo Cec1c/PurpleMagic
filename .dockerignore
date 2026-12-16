@@ -1,8 +1,6 @@
 **
 !gateway/
 !gateway/**
-!gm/
-!gm/**
 !gm-console/
 !gm-console/**
 !deploy/

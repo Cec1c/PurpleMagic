@@ -10,7 +10,7 @@ ROOT=Path(__file__).resolve().parents[1]
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('component',choices=['gateway','gm','launcher','flutter'])
+    p.add_argument('component',choices=['gateway','launcher','flutter'])
     p.add_argument('--dotnet',default=os.environ.get('DOTNET_EXE','dotnet'))
     p.add_argument('--flutter',default=os.environ.get('FLUTTER_EXE','flutter'))
     args=p.parse_args()
@@ -35,7 +35,7 @@ def main():
         with logfile.open('w',encoding='utf-8') as log:
             completed=subprocess.run(command,cwd=cwd,env=env,stdout=log,stderr=subprocess.STDOUT)
         results.append({'command':command,'exit':completed.returncode,'seconds':round(time.monotonic()-start,2),'log':logfile.relative_to(ROOT).as_posix()})
-        (out/'result.json').write_text(json.dumps({'component':args.component,'databaseTests':'not run by this script; run gm/scripts/test_mysql.py separately for database changes','results':results},ensure_ascii=False,indent=2),encoding='utf-8')
+        (out/'result.json').write_text(json.dumps({'component':args.component,'databaseTests':'not run by this script; run gateway/scripts/test_mysql.py separately for database changes','results':results},ensure_ascii=False,indent=2),encoding='utf-8')
         print(args.component,i+1,'PASS' if completed.returncode==0 else 'FAIL',flush=True)
         if completed.returncode:
             print(logfile.read_text(encoding='utf-8')[-5000:])

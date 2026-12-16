@@ -25,7 +25,7 @@ import (
 	driver "github.com/go-sql-driver/mysql"
 )
 
-// Opt-in local review harness. scripts/preview_gm_live.py owns its disposable
+// Opt-in local review harness. scripts/preview_gateway_live.py owns its disposable
 // container and supplies all inputs; it does not read a deployment config.
 func TestConsoleInteractivePreview(t *testing.T) {
 	out := os.Getenv("GM_CONSOLE_PREVIEW_DIR")

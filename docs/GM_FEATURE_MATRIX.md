@@ -4,7 +4,7 @@
 
 ## 2026-10-19 兰紫 GM Console 真实接入
 
-新客户端 `gm-console/` 已接同源 Go v1 与 Hub，覆盖查询、八类背包、邮件、任务、成长/资产、自动福利、领域流水和公告/下载源/游戏连接。现有本服能力范围与余项见 [本轮接入与验收](GM_CONSOLE_INTEGRATION_20261019.md)。第一版 `gm-web/` 已封存，新打包入口使用 `gm-console/dist/`。本轮在本地一次性 MariaDB 验证，未上线；下文历史页面描述保留作追溯。
+新客户端 `gm-console/` 已接同源 Go v1 与 Hub，覆盖查询、八类背包、邮件、任务、成长/资产、自动福利、领域流水和公告/下载源/游戏连接。现有本服能力范围与余项见 [本轮接入与验收](GM_CONSOLE_INTEGRATION_20261019.md)。第一版前端仅保留在 Git 历史中，新打包入口使用 `gm-console/dist/`。本轮在本地一次性 MariaDB 验证，未上线；下文历史页面描述保留作追溯。
 
 # GM 功能清单与接入顺序
 
@@ -16,7 +16,7 @@
 
 ## 来源和状态
 
-- **G**：DNF90GM 原有 Go 后端及旧页面，本候选 `gm/` 保留了这些代码。
+- **G**：DNF90GM 原有 Go 后端及旧页面，其来源代码保留在 Git 历史中。
 - **A**：此前提供的 A21 C# GM 源码，按 `Program.cs` 路由、`Services/` 实现与页面调用交叉检查。
 - **R**：20260928 源码包中的 A21 网关管理后台和补丁，按路由、处理器与数据库访问检查。该包包含登录器、网关和补丁三个源码 ZIP；背包、游戏任务的细项主要来自 G 和 A。
 - **U**：本项目已明确的新增需求。
@@ -24,7 +24,7 @@
 
 “新版已接”表示新 console 已有实际接口和操作；“旧版有”表示 Go 后端有实现，新 console 尚待接入；“部分”列明现有范围；“待实现”保留为后续工作。参考包的 SQLite 数据结构与本项目 MariaDB 适配分别处理。2026-10-16 补齐至 48 项功能目标；此次新增读取的接口、数据来源及验证见 [角色资源查询](GM_CHARACTER_RESOURCES.md)。
 
-2026-10-17 首批能力已迁入单网关，独立客户端位于 `gm-web/`。点券和运行边界见 [单网关实现](GM_GATEWAY_IMPLEMENTATION.md)。48 项继续作为完整需求清单。
+2026-10-17 首批能力已迁入单网关，当时独立客户端位于 `gm-web/`（已移入 Git 历史）。点券和运行边界见 [单网关实现](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/docs/GM_GATEWAY_IMPLEMENTATION.md)。48 项继续作为完整需求清单。
 
 ## 玩家与资产
 
@@ -161,8 +161,8 @@ S 的安卓邮件页用于移动交互参考：切换收件角色、按物品名
 
 ## 本项目代码入口
 
-- [旧 GM 路由](../gm/internal/services/gmtool/gmtool.go)、[v1 路由及能力声明](../gm/internal/services/gmtool/api_v1.go)、[新版角色资料入口](../gm/internal/services/gmtool/wwwroot/console/live.js)。
-- [背包读取与实例行](../gm/internal/services/gmtool/api_items.go)、[背包配置](../gm/internal/services/gmtool/api_items_configure.go)、[账号金库](../gm/internal/services/gmtool/api_account_cargo.go)、[角色选择加载](../gm/internal/services/gmtool/wwwroot/js/sidebar.js)。
-- [任务读取](../gm/internal/services/gmtool/api_quests.go)、[任务操作](../gm/internal/services/gmtool/api_quest_mutations.go)、[已接任务批处理](../gm/internal/services/gmtool/api_quest_active_batch.go)、[PVF 任务目录加载](../gm/internal/services/gmtool/deps.go)、[旧功能空实现](../gm/internal/services/gmtool/wwwroot/js/gmtool-scope.js)。
-- [物品索引](GM_ITEM_DETAILS.md)、[邮件/福利作业](GM_OPERATIONS_V1.md)、[公开快照](PUBLIC_PLAYER_SNAPSHOTS.md)、[v1 接口规划](GM_API_V1_DRAFT.md)。
-- [角色资源查询与 PVF 换代](GM_CHARACTER_RESOURCES.md)、[新资源接口](../gm/internal/services/gmtool/api_v1_resources.go)、[数据库分页投影](../gm/internal/modules/dnf/repository/mysql/mysql_character_resources.go)。
+- [旧 GM 路由](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/gm/internal/services/gmtool/gmtool.go)、[v1 路由及能力声明](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/gm/internal/services/gmtool/api_v1.go)、[新版角色资料入口](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/gm/internal/services/gmtool/wwwroot/console/live.js)。
+- [背包读取与实例行](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/gm/internal/services/gmtool/api_items.go)、[背包配置](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/gm/internal/services/gmtool/api_items_configure.go)、[账号金库](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/gm/internal/services/gmtool/api_account_cargo.go)、[角色选择加载](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/gm/internal/services/gmtool/wwwroot/js/sidebar.js)。
+- [任务读取](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/gm/internal/services/gmtool/api_quests.go)、[任务操作](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/gm/internal/services/gmtool/api_quest_mutations.go)、[已接任务批处理](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/gm/internal/services/gmtool/api_quest_active_batch.go)、[PVF 任务目录加载](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/gm/internal/services/gmtool/deps.go)、[旧功能空实现](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/gm/internal/services/gmtool/wwwroot/js/gmtool-scope.js)。
+- [物品索引](GM_ITEM_DETAILS.md)、[邮件/福利作业](GM_OPERATIONS_V1.md)、[公开快照](PUBLIC_PLAYER_SNAPSHOTS.md)、[v1 接口规划](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/docs/GM_API_V1_DRAFT.md)。
+- [角色资源查询与 PVF 换代](GM_CHARACTER_RESOURCES.md)、[新资源接口](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/gm/internal/services/gmtool/api_v1_resources.go)、[数据库分页投影](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/gm/internal/modules/dnf/repository/mysql/mysql_character_resources.go)。

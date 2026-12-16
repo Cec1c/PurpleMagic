@@ -31,7 +31,9 @@
 ## 验证入口
 
 ```text
-python gateway/scripts/test_mysql.py --benefit-pvf-browser-script scripts/verify_gateway_benefit_pvf.py
+python gateway/scripts/test_mysql.py
 ```
 
 一次性单/双分片数据库验证两种发放范围、连续换版、已删邮件的回执恢复、旧待发作业继续、自动/手动去重、历史写入失败回滚及进行中投递锁。签名篡改/过期、规则/PVF/投影变化、缺失物品和不支持参数均有拒绝场景。浏览器使用真实 HTTP 和隔离数据库验证差异展示、响应丢失恢复、历史、手机主题与空闲零请求。
+
+当前回归入口为 `python gateway/scripts/test_mysql.py` 与 `npm --prefix gm-console test`。本页旧前端浏览器验收结果为历史记录，对应脚本已移入 Git 历史；当前界面与预览方式见 [GM Console](../gm-console/README.md)。

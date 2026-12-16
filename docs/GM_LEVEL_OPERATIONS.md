@@ -40,6 +40,8 @@
 
 ## 验证与运行接入
 
-`TestV1LevelMySQL` 覆盖单/双分片、旧镜像、升降级、累计经验、字段保持、负抗性、并发幂等、失败回滚、真实游戏成长锁等待、技能点操作冲突、签名与PVF换代、失联恢复及分页。`scripts/verify_gateway_level.py` 使用实际网关、真实PVF和一次性数据库验证网页、恢复、资料一致性及手机布局。
+`TestV1LevelMySQL` 覆盖单/双分片、旧镜像、升降级、累计经验、字段保持、负抗性、并发幂等、失败回滚、真实游戏成长锁等待、技能点操作冲突、签名与PVF换代、失联恢复及分页。[旧前端历史脚本](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/scripts/verify_gateway_level.py) 使用实际网关、真实PVF和一次性数据库验证网页、恢复、资料一致性及手机布局。
 
 提交前后核对离线状态；游戏侧跨进程编辑锁仍是上线前置项。当前接口未接入真实玩家环境。
+
+当前回归入口为 `python gateway/scripts/test_mysql.py` 与 `npm --prefix gm-console test`。本页旧前端浏览器验收结果为历史记录，对应脚本已移入 Git 历史；当前界面与预览方式见 [GM Console](../gm-console/README.md)。

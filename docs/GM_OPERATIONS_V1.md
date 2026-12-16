@@ -66,13 +66,13 @@
 
 继续使用现有规则/任务表及账号级隔离表，新增请求摘要和任务版本字段写入 JSON payload。原有规则 ID、邮件事务与永久回执保持。正式切换需包含这些表及账号元数据的备份。
 
-自动验证覆盖单/双分片 MariaDB、同键并发创建、变更内容冲突、跨进程存储重建、账号/角色去重、删除邮件后回执保留、删除角色后投递拒绝、显式失败重试、游标绑定、CSRF、Hub 透传与来源校验，以及真实 Go HTTP 服务上的浏览器操作。运行：
+自动验证覆盖单/双分片 MariaDB、同键并发创建、变更内容冲突、跨进程存储重建、账号/角色去重、删除邮件后回执保留、删除角色后投递拒绝、显式失败重试、游标绑定、CSRF、Hub 透传与来源校验，以及真实 Go HTTP 服务上的历史浏览器操作。当前数据库和前端单元测试运行：
 
 ```text
-python gateway/scripts/test_mysql.py --gold-benefit-browser-script scripts/verify_gateway_gold_benefit.py
-python gm/scripts/test_mysql.py --console-browser-script scripts/verify_console_backend.py
-python scripts/verify_console_live.py
-python gm/scripts/test_browser.py
+python gateway/scripts/test_mysql.py
+npm --prefix gm-console test
 ```
 
-封禁、过图事件和公开玩家快照继续按 [阶段四接口设计](GM_API_V1_DRAFT.md) 与 [公开快照契约](PUBLIC_PLAYER_SNAPSHOTS.md) 推进。
+封禁、过图事件和公开玩家快照继续按 [阶段四接口设计](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/docs/GM_API_V1_DRAFT.md) 与 [公开快照契约](PUBLIC_PLAYER_SNAPSHOTS.md) 推进。
+
+当前回归入口为 `python gateway/scripts/test_mysql.py` 与 `npm --prefix gm-console test`。本页旧前端浏览器验收结果为历史记录，对应脚本已移入 Git 历史；当前界面与预览方式见 [GM Console](../gm-console/README.md)。

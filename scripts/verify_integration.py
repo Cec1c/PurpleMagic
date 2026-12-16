@@ -12,7 +12,7 @@ ROOT=Path(__file__).resolve().parents[1]
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('kind',choices=['interop','browser','announcements','news-interop'])
+    p.add_argument('kind',choices=['interop','browser','news-interop'])
     p.add_argument('--dotnet',default=os.environ.get('DOTNET_EXE','dotnet'))
     args=p.parse_args()
     out=ROOT/'runtime/verification'/f'{args.kind}-{uuid.uuid4().hex[:10]}'
@@ -24,7 +24,6 @@ def main():
     env=os.environ | {key:str(receipt),'GOWORK':'off','DOTNET_CLI_TELEMETRY_OPTOUT':'1'}
     env.pop('DNFBRIDGE_PLAYER_TEST_DSN',None)
     env.pop('DNF90_HUB_BROWSER_CONSOLE_ROOT',None)
-    if args.kind=='announcements':env['DNF90_HUB_BROWSER_CONSOLE_ROOT']=str(ROOT/'gm/internal/services/gmtool/wwwroot/console')
     with (out/'server.log').open('w',encoding='utf-8') as server_log:
         server=subprocess.Popen(['go','test','-buildvcs=false','-count=1','-v','./internal/services/launcherhub','-run','^'+test+'$'],cwd=ROOT/'gateway',env=env,stdout=server_log,stderr=subprocess.STDOUT)
         try:
@@ -37,8 +36,6 @@ def main():
                 command=[args.dotnet,'run','--project','launcher/EngineTests','-c','Release','--no-build','--','--news-interop',str(receipt)]
             elif args.kind=='interop':
                 command=[args.dotnet,'run','--project','launcher/EngineTests','-c','Release','--no-build','--','--interop',str(receipt)]
-            elif args.kind=='announcements':
-                command=[sys.executable,'scripts/verify_announcements_browser.py',str(receipt),str(out/'browser')]
             else:
                 command=[sys.executable,'deploy/windows/test_launcher_hub_browser.py',str(receipt),str(out/'browser')]
             with (out/'client.log').open('w',encoding='utf-8') as client_log:

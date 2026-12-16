@@ -5,19 +5,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"testing"
 	"time"
 
 	"dnf90.local/gateway/internal/modules/dnf/repository"
 )
 
-func TestV1ItemsPaginationAndEmbeddedConsole(t *testing.T) {
-	www, err := newStaticHandler("wwwroot")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := &Server{www: www, sessions: map[string]time.Time{}, cfg: Config{Password: "fixture"}}
+func TestV1ItemsPagination(t *testing.T) {
+	s := &Server{sessions: map[string]time.Time{}, cfg: Config{Password: "fixture"}}
 	s.items = &itemIndex{ready: true}
 	for i := 1; i <= 45; i++ {
 		s.items.entries = append(s.items.entries, itemEntry{ID: uint32(i), Name: "fixture", Kind: "stackable"})
@@ -58,16 +53,6 @@ func TestV1ItemsPaginationAndEmbeddedConsole(t *testing.T) {
 	}
 	if status, _ := v1TestCall(t, s, token, "GET", "/api/v1/items?limit=20&kind=equipment&cursor="+url.QueryEscape(firstCursor)); status != 400 {
 		t.Fatal("changed kind accepted")
-	}
-	for _, path := range []string{"/console/", "/console/live.js", "/console/ui.js", "/console/preview.html", "/console/vendor/theme-studio.js"} {
-		w := httptest.NewRecorder()
-		s.routes().ServeHTTP(w, httptest.NewRequest("GET", path, nil))
-		if w.Code != 200 {
-			t.Fatal("missing embedded asset", path, w.Code)
-		}
-		if path == "/console/" && (!strings.Contains(w.Body.String(), "live.js") || strings.Contains(w.Body.String(), "demo-data.js")) {
-			t.Fatal("live page uses preview data")
-		}
 	}
 }
 

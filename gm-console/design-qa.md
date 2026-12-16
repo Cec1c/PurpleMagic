@@ -14,6 +14,6 @@ The 2026-10-19 orchid glass layout is the current baseline. Frozen styles and la
 
 ## Public source synchronization — 2026-10-20
 
-The publication worktree repeats frontend tests, TypeScript/Vite build and static packaging, both Go modules' checks and disposable MariaDB suites, dependency boundaries, Windows/Linux builds, C# component tests and Flutter analyze/test. Results are recorded in [the publication check summary](../docs/PUBLIC_SYNC_20261020.md).
+The 2026-10-20 publication worktree repeated frontend tests, TypeScript/Vite build and static packaging, both then-existing Go modules' checks and disposable MariaDB suites, dependency boundaries, Windows/Linux builds, C# component tests and Flutter analyze/test. Results are recorded in [the publication check summary](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/docs/PUBLIC_SYNC_20261020.md).
 
 The publication copies current implementation files and the frozen design styles. Private screenshots, credentials, local environment paths and deployment receipts are kept outside the repository.

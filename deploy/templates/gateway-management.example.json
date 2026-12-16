@@ -4,7 +4,7 @@
   "management": {
     "listen": "127.0.0.1:8768",
     "loginKeySha256": "REPLACE_WITH_SHA256_OF_RANDOM_LOGIN_KEY",
-    "webRoot": "/opt/soft-gateway/gm-web",
+    "webRoot": "/opt/soft-gateway/gm-console/dist",
     "registrationDsn": "gm:REPLACE@tcp(127.0.0.1:3306)/registration?parseTime=true&charset=utf8mb4",
     "repositoryDsn": "gm:REPLACE@tcp(127.0.0.1:3306)/game?parseTime=true&charset=utf8mb4",
     "accountTable": "dnf90_web_accounts",

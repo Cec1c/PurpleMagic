@@ -4,11 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http/httptest"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -176,18 +171,6 @@ func TestV1GoldBenefitMySQL(t *testing.T) {
 					t.Fatal("new campaign not independent")
 				}
 				run(newJob)
-				if script := os.Getenv("DNF90GM_GOLD_BENEFIT_BROWSER_SCRIPT"); script != "" && shards == 1 && scope == testbenefits.ScopeCharacter {
-					root, err := filepath.Abs("../../../../gm-web")
-					check(err)
-					server := httptest.NewServer(s.ManagementHandler(root))
-					defer server.Close()
-					cmd := exec.Command("python", script, "--url", server.URL, "--expected", fmt.Sprint(want))
-					if out, err := cmd.CombinedOutput(); err != nil {
-						t.Fatalf("gold browser: %v\n%s", err, out)
-					} else {
-						t.Log(strings.TrimSpace(string(out)))
-					}
-				}
 			})
 		}
 	}

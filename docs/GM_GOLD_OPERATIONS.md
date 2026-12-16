@@ -45,4 +45,6 @@
 
 `gateway/scripts/test_mysql.py` 在一次性 MariaDB 中覆盖单／双分片：预览零写、定点字段保留、同键并发重放、不同键版本冲突、余额边界、保存/回执失败回滚、后置在线变化回滚、签名预览、过期、CSRF、分页与币种隔离。包含旧 mirror 配置的查询与写入一致性。
 
-`scripts/verify_gateway_gold.py` 使用实际网关与独立 Web 验证增减、设置上限/零、响应丢失后刷新恢复、另一管理员修改后的冲突、角色/账号隔离、流水、主题、移动布局与静置零请求。
+[旧前端历史脚本](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/scripts/verify_gateway_gold.py) 使用实际网关与独立 Web 验证增减、设置上限/零、响应丢失后刷新恢复、另一管理员修改后的冲突、角色/账号隔离、流水、主题、移动布局与静置零请求。
+
+当前回归入口为 `python gateway/scripts/test_mysql.py` 与 `npm --prefix gm-console test`。本页旧前端浏览器验收结果为历史记录，对应脚本已移入 Git 历史；当前界面与预览方式见 [GM Console](../gm-console/README.md)。

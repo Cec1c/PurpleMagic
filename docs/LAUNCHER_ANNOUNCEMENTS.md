@@ -69,8 +69,8 @@ GM 页面使用 GM 会话及 `X-CSRF-Token`，访问 `/api/v1/hub/`；下表 `/a
 ```text
 python scripts/verify_component.py gateway
 python scripts/verify_component.py launcher --dotnet <dotnet8>
-python scripts/verify_integration.py announcements
+npm --prefix gm-console test
 python scripts/verify_integration.py news-interop --dotnet <dotnet8>
 ```
 
-浏览器测试使用实际 Hub 和内嵌工作台，验证发布、多窗口冲突、排序、删除、预览不提交、暖色主题、移动布局与空闲请求数。跨语言测试从真实 Go 公告接口发布，经 TLS 固定证书和 RSA-PSS 验签进入 C# 登录器状态，并验证重启后的缓存读取。结果与截图保存在 `runtime/verification/`。
+旧版内嵌工作台的浏览器测试已移入 Git 历史，曾验证发布、多窗口冲突、排序、删除、预览不提交、暖色主题、移动布局与空闲请求数。跨语言测试从真实 Go 公告接口发布，经 TLS 固定证书和 RSA-PSS 验签进入 C# 登录器状态，并验证重启后的缓存读取。结果与截图保存在 `runtime/verification/`。

@@ -2,14 +2,8 @@ package gmtool
 
 import (
 	"context"
-	"dnf90.local/gateway/internal/servicehttp"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -39,10 +33,8 @@ func TestV1FeedbackMySQL(t *testing.T) {
 			s.pvf = newPVFCache()
 			s.items = newItemIndex("", s, func(string, ...any) {})
 			s.items.setEntriesLocked(itemcfgTestEntries())
-			var external *Server
-			var peer *servicehttp.Client
 			if externalFeedbackEnabled() {
-				external, peer, _ = externalTestServices(t, s)
+				externalTestServices(t, s)
 			}
 			for i := 0; i < 4; i++ {
 				check(g.Character.Save(ctx, repository.CharacterRecord{AccountID: fmt.Sprintf("wallet:%d", i/2+1), CharacterID: fmt.Sprint(i + 10), Name: fmt.Sprintf("角色%d", i+10), Slot: i % 2, CreatedAt: time.Now().UTC().Add(-time.Hour)}))
@@ -153,56 +145,6 @@ func TestV1FeedbackMySQL(t *testing.T) {
 			check(err)
 			if !resumed.ExistingThrough.Equal(migrated.ExistingThrough) || testbenefits.EligibleNewCharacter(resumed, repository.CharacterRecord{CreatedAt: migrated.ExistingThrough.Add(time.Second)}) {
 				t.Fatal("resume expanded existing-only audience", resumed)
-			}
-			if script := os.Getenv("DNF90GM_FEEDBACK_BROWSER_SCRIPT"); script != "" && shards == 1 {
-				for i := 0; i < 12; i++ {
-					check(g.Character.Save(ctx, repository.CharacterRecord{AccountID: "wallet:1", CharacterID: fmt.Sprint(30 + i), Name: fmt.Sprintf("批量角色%d", i), Slot: 4 + i, CreatedAt: time.Now().UTC().Add(-time.Hour)}))
-				}
-				root, err := filepath.Abs("../../../../gm-web")
-				check(err)
-				var queue *ExternalQueue
-				var handler http.Handler = s.ManagementHandler(root)
-				if external != nil {
-					queue, err = OpenExternalQueue(filepath.Join(t.TempDir(), "queue.json"), peer)
-					check(err)
-					handler = external.ExternalHandler(root, "", peer, queue)
-				}
-				server := httptest.NewServer(handler)
-				defer server.Close()
-				worker, cancel := context.WithCancel(ctx)
-				queueDone := make(chan struct{})
-				go func() {
-					defer close(queueDone)
-					if queue != nil {
-						queue.Run(worker, func(string, ...any) {})
-					}
-				}()
-				done := make(chan struct{})
-				defer func() { cancel(); <-done; <-queueDone }()
-				go func() {
-					defer close(done)
-					ticker := time.NewTicker(time.Second)
-					defer ticker.Stop()
-					for {
-						select {
-						case <-worker.Done():
-							return
-						case <-ticker.C:
-							if peer != nil {
-								var out struct{ Cursor int64 }
-								peer.JSON(worker, "/api/internal/gateway/v1/scan", map[string]any{"cursor": 0, "limit": 5}, &out)
-							} else {
-								s.ScanNewCharacters(worker, 0, 100)
-							}
-						}
-					}
-				}()
-				cmd := exec.Command("python", script, "--url", server.URL, "--item", fmt.Sprint(itemcfgTestWeaponID))
-				if out, err := cmd.CombinedOutput(); err != nil {
-					t.Fatalf("feedback browser: %v\n%s", err, out)
-				} else {
-					t.Log(string(out))
-				}
 			}
 		})
 	}

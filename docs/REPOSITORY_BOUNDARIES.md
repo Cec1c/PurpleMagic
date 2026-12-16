@@ -9,18 +9,15 @@ PurpleMagic 是独立 Git 仓库，统一管理工具链源码。游戏服务继
 | `launcher/Flutter`、`Host`、`Engine`、`Core`、`Bootstrap`、`Portable` | Windows 登录器 | Flutter/C#同一客户端；私有签名profile、图像资产和发布凭据外置 |
 | `gateway/` | PlayerGateway、GMIndex、GMService | 一个网关进程含玩家入口、Hub、GM管理模块；GMIndex单独离线运行 |
 | `gm-console/` | 兰紫 GM Console 静态包 | 使用外部 GM / Hub API，Node.js 只负责构建 |
-| `gm-web/` | 封存的第一版 UI | FROZEN_DO_NOT_REFERENCE，仅保留历史追溯 |
-| `gm/` | 旧GM与离线工具、迁移参考 | 保留现有NOTICE、模块、领域代码和测试；不作为新部署额外常驻服务 |
-| `console/` | 早期界面参考 | 当前前端入口为`gm-console/`；后续移除前先核对引用 |
 | `scripts/`、`deploy/` | 检查、构建、预览与安装辅助 | BAT/Python入口；构建和部署分别执行 |
 | `docs/` | 功能、架构、接口、来源说明 | 可公开内容；原始图片、环境回执留私有目录 |
 | `local-notes/`、`runtime/`、`dist/`、`.cache/` | 项目内记忆、配置、日志、资产与产物 | Git忽略；不随源码提取或远端推送 |
 
-这次提取保留两个独立 Go 模块，没有本地 `replace` 指向游戏仓库。`gateway/` 使用自己的领域/仓储源码副本，`gm/` 保留旧实现。后续共同领域模块去重需要独立迁移，不在本次改目录时改事务语义。
+当前仅保留独立 `gateway/` Go 模块，没有本地 `replace` 指向游戏仓库。GMService、GMIndex 与 PlayerGateway 共用本模块的领域和仓储实现；旧独立 GM 模块与第一版前端已移出工作树，来源可从 Git 历史查阅。事务语义保持不变。
 
 ## 提取与来源
 
-2026-10-17 从现有集成候选复制2,110个源码文件，共20,475,757字节，每文件复制前后SHA256一致。源候选无首次提交，不能用HEAD标识；本次忽略目录中的`copy-receipt.json`固定了逐文件输入摘要。原`source-manifest.json`与`gm-gateway-migration-manifest.json`保留原始来源，新增工作后不将历史导入清单当作当前完整内容。
+2026-10-17 从现有集成候选复制2,110个源码文件，共20,475,757字节，每文件复制前后SHA256一致。源候选无首次提交，不能用HEAD标识；本次忽略目录中的`copy-receipt.json`固定了逐文件输入摘要。原始来源保留在 Git 历史中的[提取清单](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/docs/source-manifest.json)与[迁移清单](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/docs/gm-gateway-migration-manifest.json)；历史导入清单不代表当前完整内容。
 
 后续工具链工作以本仓库为入口，公开源码托管于 [Cec1c/PurpleMagic](https://github.com/Cec1c/PurpleMagic)。游戏适配器继续在游戏仓库独立提交。
 
@@ -39,13 +36,10 @@ PurpleMagic 是独立 Git 仓库，统一管理工具链源码。游戏服务继
 ```text
 python scripts/check_boundaries.py
 python scripts/verify_component.py gateway
-python scripts/verify_component.py gm
 python scripts/verify_component.py launcher --dotnet <dotnet8>
 python scripts/verify_component.py flutter --flutter <flutter>
 python scripts/build_gateway.py windows amd64
 python scripts/build_gateway.py linux amd64
-python gm/scripts/build.py windows amd64
-python gm/scripts/build.py linux amd64
 ```
 
 Flutter引用的私有图片由构建输入提供；缺少图片时不会生成替代图片。此次源码提取没有数据库逻辑变化，不运行会改变数据库的测试。原副职业一次性MariaDB失败和网页验收缺项继续留在项目内交接。

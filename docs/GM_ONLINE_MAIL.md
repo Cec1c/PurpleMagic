@@ -39,4 +39,6 @@
 - 网关：最大响应和长度限制；一次性单/双分片MariaDB验证120人、100人摘要批次、同键并发、失败不建任务、失联恢复及12批投递。
 - 网页：示例在线名单、丢失响应恢复、离线角色排除、确认发放、新建快照、手机与主题及空闲零请求。
 
-数据库专项使用 `python gateway/scripts/test_mysql.py`；隔离预览启动后运行 `python scripts/verify_gateway_online_mail.py`。
+数据库专项使用 `python gateway/scripts/test_mysql.py`；历史网页验证记录见 [旧前端历史脚本](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/scripts/verify_gateway_online_mail.py)。
+
+当前回归入口为 `python gateway/scripts/test_mysql.py` 与 `npm --prefix gm-console test`。本页旧前端浏览器验收结果为历史记录，对应脚本已移入 Git 历史；当前界面与预览方式见 [GM Console](../gm-console/README.md)。

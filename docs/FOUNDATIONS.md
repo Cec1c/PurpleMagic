@@ -1,7 +1,7 @@
 <!-- orchid-live-20261019 -->
 ## 2026-10-19 兰紫 GM Console 真实接入
 
-新客户端 `gm-console/` 已接同源 Go v1 与 Hub，覆盖查询、八类背包、邮件、任务、成长/资产、自动福利、领域流水和公告/下载源/游戏连接。现有本服能力范围与余项见 [本轮接入与验收](GM_CONSOLE_INTEGRATION_20261019.md)。第一版 `gm-web/` 已封存，新打包入口使用 `gm-console/dist/`。新版已完成隔离数据库和浏览器接入验证；下文历史阶段描述保留作追溯。
+新客户端 `gm-console/` 已接同源 Go v1 与 Hub，覆盖查询、八类背包、邮件、任务、成长/资产、自动福利、领域流水和公告/下载源/游戏连接。现有本服能力范围与余项见 [本轮接入与验收](GM_CONSOLE_INTEGRATION_20261019.md)。第一版前端仅保留在 Git 历史中，新打包入口使用 `gm-console/dist/`。新版已完成隔离数据库和浏览器接入验证；下文历史阶段描述保留作追溯。
 
 # 基础调用设施
 
@@ -80,16 +80,16 @@
 <a id="f11"></a>
 ## F11 · GM页面与主题
 
-当前：`gm-web`独立ES模块、侧栏布局、主题编辑、响应式样式和功能组件。按私有网关同源部署，客户端不持有数据库连接。
+当前：`gm-console/` 使用 React/TypeScript、浮动导航、主题编辑、响应式样式和功能组件。按私有网关同源部署，客户端不持有数据库连接。
 
-源码：[shell.js](../gm-web/shell.js)、[live.js](../gm-web/live.js)、[第三方声明](../gm-web/THIRD_PARTY_NOTICES.md)。前端重构按[页面职责](FRONTEND_PLAN.md)推进；PWA/Android仍是后续客户端。
+源码：[App.tsx](../gm-console/src/App.tsx)、[API 适配](../gm-console/src/api/)、[第三方声明](../gm-console/THIRD_PARTY_NOTICES.md)。页面职责见[当前前端说明](../gm-console/README.md)；PWA/Android仍是后续客户端。
 
 <a id="f12"></a>
 ## F12 · 审计与治理
 
 当前：各领域的永久操作记录、邮件/福利回执已接；统一审计查询、多管理员身份/权限、封禁理由与执行回执待建设。新增治理动作复用F04/F05，运行态执行经F09。
 
-现有证据入口：[GM_API_V1_DRAFT.md](GM_API_V1_DRAFT.md)及各`*-operations`接口；新实现以[实际路由](API_CATALOG.md)为准。
+现有证据入口：[实际路由](API_CATALOG.md)及各`*-operations`接口。
 
 <a id="f13"></a>
 ## F13 · 通关采集、统计与异常规则（已接入结算采集和阈值筛选）

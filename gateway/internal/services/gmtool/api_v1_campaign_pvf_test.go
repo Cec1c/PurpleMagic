@@ -4,10 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http/httptest"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -334,25 +330,6 @@ func TestV1CampaignPVFMySQL(t *testing.T) {
 				check(err)
 				if len(box.Mails) != 1 {
 					t.Fatal("concurrent review redelivery")
-				}
-				if script := os.Getenv("DNF90GM_BENEFIT_PVF_BROWSER_SCRIPT"); shards == 1 && scope == testbenefits.ScopeCharacter && script != "" {
-					setPVF("a", 30, "旧短剑", true)
-					webRule, e := store.CreateCampaignDraftOnce(ctx, "pvf-browser-rule-key", scope, false, testbenefits.MailDraft{Title: "网页版本福利", ItemID: "7001", Count: 1, PVFChecksum: strings.Repeat("a", 64), Options: testbenefits.MailOptions{}}, s.v1ProjectCampaignPlan)
-					check(e)
-					webRule.Reward.Definition = nil
-					_, e = s.db.Exec("UPDATE web_accounts_benefit_v2_campaigns SET payload=? WHERE id=?", encode(webRule), webRule.ID)
-					check(e)
-					setPVF("b", 45, "新短剑", true)
-					root, e := filepath.Abs("../../../../gm-web")
-					check(e)
-					server := httptest.NewServer(s.ManagementHandler(root))
-					defer server.Close()
-					command := exec.Command("python", script, "--url", server.URL)
-					if output, e := command.CombinedOutput(); e != nil {
-						t.Fatalf("PVF browser: %v\n%s", e, output)
-					} else {
-						t.Log(string(output))
-					}
 				}
 			})
 		}

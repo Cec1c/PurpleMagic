@@ -53,5 +53,6 @@ PlayerGateway --config gateway.json --init-management-schema
 
 ```text
 python gateway/scripts/test_mysql.py
-python scripts/verify_gateway_quests.py
 ```
+
+当前回归入口为 `python gateway/scripts/test_mysql.py` 与 `npm --prefix gm-console test`。本页旧前端浏览器验收结果为历史记录，对应脚本已移入 Git 历史；当前界面与预览方式见 [GM Console](../gm-console/README.md)。
