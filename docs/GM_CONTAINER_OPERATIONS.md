@@ -51,4 +51,6 @@
 ## 验证
 
 - 一次性 MariaDB 单／双分片：有界查询、三项原子扩容、字段保留、预览零写、缺失记录、非法/缩容档位、并发重放与冲突、保存/回执失败及后置在线变化回滚、签名/CSRF、分页隔离和当前记录损坏后的回执恢复。
-- `scripts/verify_gateway_containers.py`：实际网关页面、多项预览、刷新后重试、扩至最大、另一管理员修改后的冲突、物品及点券保持、角色/账号隔离、未初始化提示、深浅主题、390px和静置零请求。
+- [旧前端历史脚本](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/scripts/verify_gateway_containers.py)：实际网关页面、多项预览、刷新后重试、扩至最大、另一管理员修改后的冲突、物品及点券保持、角色/账号隔离、未初始化提示、深浅主题、390px和静置零请求。
+
+当前回归入口为 `python gateway/scripts/test_mysql.py` 与 `npm --prefix gm-console test`。本页旧前端浏览器验收结果为历史记录，对应脚本已移入 Git 历史；当前界面与预览方式见 [GM Console](../gm-console/README.md)。

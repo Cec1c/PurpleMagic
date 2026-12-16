@@ -16,16 +16,9 @@
 
 ## 离线准备
 
-从 `gm/` 执行，Linux 使用相应 `dist/linux-amd64/DNF90GM` 路径：
+本节原有独立 GM 工具的离线构建命令已随旧模块退役，[历史使用方式](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/docs/GM_ITEM_DETAILS.md)可供来源核查。当前服务使用配置中的已批准 PVF 与对应索引，运行及代次验证见 [外部 GM 服务](GM_EXTERNAL_SERVICES.md)。
 
-```text
-dist/windows-amd64/DNF90GM.exe --config runtime/gm.json --build-pvf-index
-dist/windows-amd64/DNF90GM.exe --config runtime/gm.json --build-item-details
-```
-
-第一条为新 PVF 建立归档目录；已有匹配目录时，直接执行第二条。详情生成会准备物品摘要，使用当前配置中的 PVF、摘要和索引路径，完成后退出。整个过程只读取资产并写入索引文件。
-
-再次执行 `--build-item-details` 会校验并复用已有文件。PVF 内容或解析版本变化后生成新一代索引；旧文件可供旧 PVF 配置回退使用。本次摘要格式升为 6，补齐多职业解析，新版会重建旧格式摘要。
+索引生成会校验并复用已有文件。PVF 内容或解析版本变化后生成新一代索引；旧文件可供旧 PVF 配置回退使用。本次摘要格式升为 6，补齐多职业解析，新版会重建旧格式摘要。
 
 运行时优先读取已生成的详情索引。文件缺失或所选记录校验失败时，按需解析当前物品及其引用套装。页面空闲时没有查询或索引重建任务。
 
@@ -50,10 +43,6 @@ dist/windows-amd64/DNF90GM.exe --config runtime/gm.json --build-item-details
 
 本机隔离样本的详情索引约 197.5 MiB，800 次单件读取约 429 ms，摘要/PVF 读取器保留后的 Go 堆约 139.6 MiB；测量对象为索引读取测试进程。环境回执位于 `runtime/verification/item-details/`。
 
-已有本地样本文件时，可运行：
+当前前端隔离预览使用 `scripts/preview_gateway_live.py`，需提供批准 PVF、索引目录与完整摘要；参数见 `python scripts/preview_gateway_live.py --help`。提取内容和生成的索引保存在忽略目录。
 
-```text
-python scripts/preview_console.py --port 8766 --item-details runtime/verification/item-details/preview-items.json
-```
-
-打开 `http://127.0.0.1:8766/?pvf=1#items`，使用同一详情组件查看本地 PVF 样本。提取内容和生成的索引保存在忽略目录。
+当前回归入口为 `python gateway/scripts/test_mysql.py` 与 `npm --prefix gm-console test`。本页旧前端浏览器验收结果为历史记录，对应脚本已移入 Git 历史；当前界面与预览方式见 [GM Console](../gm-console/README.md)。

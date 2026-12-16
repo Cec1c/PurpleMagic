@@ -1,6 +1,6 @@
 # PurpleMagic 网络拓扑、模块职责与接口方案
 
-2026-10-20 公开版。本文区分当前接口与下一版规划；部署示例已使用通用地址。图：[网络拓扑](network-20261019.html) · [模块分工](modules-20261019.html) · [阅读入口](overview-20261019.html)。
+2026-10-20 公开版。本文区分当前接口与下一版规划；部署示例已使用通用地址。历史图源码：[网络拓扑](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/docs/architecture/network-20261019.html) · [模块分工](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/docs/architecture/modules-20261019.html) · [阅读入口](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/docs/architecture/overview-20261019.html)。
 
 ## 1. 推荐布局
 
@@ -240,6 +240,6 @@ PVF 内容一致由完整 hash 判断；路径、mtime、大小不作为身份�
 - [Hub 数据契约](../../gateway/internal/services/launcherhub/contracts.go)、[实际发布路由](../../gateway/internal/services/launcherhub/admin.go)、[内容下载](../../gateway/internal/services/launcherhub/content_blob.go)
 - [候选登录器 profile/启动参数](../../launcher/Core/PlayerConfig.cs)、[bootstrap 验签](../../launcher/Engine/Contracts.cs)、[Windows 构建脚本](../../deploy/windows/build_flutter_launcher.py)
 - [0.2.16 源码导入清单](../launcher-0.2.16-import.json)记录准确版本与逐文件摘要。
-- 图的精确规格和 HTML SHA256、9/9 Showcase 检查结果见 [网络图回执](network-20261019.delivery.json)、[模块图回执](modules-20261019.delivery.json)；视觉核验见 `REVIEW_20261019.md`。
+- 图的精确规格和 HTML SHA256、9/9 Showcase 检查结果见 [网络图回执](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/docs/architecture/network-20261019.delivery.json)、[模块图回执](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/docs/architecture/modules-20261019.delivery.json)；视觉核验见[历史核验记录](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/docs/architecture/REVIEW_20261019.md)。
 
 本页描述架构和接口设计；源码同步与服务部署分别执行。

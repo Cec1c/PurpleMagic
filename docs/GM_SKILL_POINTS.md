@@ -46,6 +46,8 @@ PVF 只读取磁盘索引中的 `Etc/spTable.etc`，复用游戏累计算法，�
 
 ## 验证与运行接入
 
-`TestV1SkillPointsMySQL` 覆盖单/双分片、权威列及旧镜像、幂等与版本并发、失败回滚、原字段保持、真实技能事务锁等待、签名与游标、PVF 换版和回执恢复。`scripts/verify_gateway_skill_points.py` 在真实网关与一次性数据库上验证网页操作、恢复、在线拒绝、主题和手机布局。
+`TestV1SkillPointsMySQL` 覆盖单/双分片、权威列及旧镜像、幂等与版本并发、失败回滚、原字段保持、真实技能事务锁等待、签名与游标、PVF 换版和回执恢复。[旧前端历史脚本](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/scripts/verify_gateway_skill_points.py) 在真实网关与一次性数据库上验证网页操作、恢复、在线拒绝、主题和手机布局。
 
 提交目前在事务前后核对角色离线。上线前仍需接入游戏侧跨进程编辑锁，以覆盖检查结束后重新登录的竞争窗口。
+
+当前回归入口为 `python gateway/scripts/test_mysql.py` 与 `npm --prefix gm-console test`。本页旧前端浏览器验收结果为历史记录，对应脚本已移入 Git 历史；当前界面与预览方式见 [GM Console](../gm-console/README.md)。

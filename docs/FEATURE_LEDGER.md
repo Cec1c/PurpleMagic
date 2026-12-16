@@ -54,7 +54,7 @@
 <!-- orchid-live-20261019 -->
 ## 2026-10-19 兰紫 GM Console 真实接入
 
-新客户端 `gm-console/` 已接同源 Go v1 与 Hub，覆盖查询、八类背包、邮件、任务、成长/资产、自动福利、领域流水和公告/下载源/游戏连接。现有本服能力范围与余项见 [本轮接入与验收](GM_CONSOLE_INTEGRATION_20261019.md)。第一版 `gm-web/` 已封存，新打包入口使用 `gm-console/dist/`。新版已完成隔离数据库和浏览器接入验证；下文历史阶段描述保留作追溯。
+新客户端 `gm-console/` 已接同源 Go v1 与 Hub，覆盖查询、八类背包、邮件、任务、成长/资产、自动福利、领域流水和公告/下载源/游戏连接。现有本服能力范围与余项见 [本轮接入与验收](GM_CONSOLE_INTEGRATION_20261019.md)。第一版前端仅保留在 Git 历史中，新打包入口使用 `gm-console/dist/`。新版已完成隔离数据库和浏览器接入验证；下文历史阶段描述保留作追溯。
 
 <!-- 2026-10-18 -->
 本轮候选已更新GM-01／18／19／20／21：账号与角色复选、账号全部现有角色去重、一次确认连续批次、完整确认名单、启用后后台自动福利、旧规则迁移截止时间与永久回执；角色编辑按目标角色占用，账号共享资产保留账号范围。详见[规则契约](GM_FEEDBACK_RULES.md)。下表其余待办保留，外部服务和持久邮件队列已实现，见[服务分工](GM_EXTERNAL_SERVICES.md)。
@@ -63,7 +63,7 @@
 
 2026-10-17，覆盖原48项GM目标，补充12项登录器、8项网关、3项前端能力，共71项。原GM编号保持；同一项中包含多个操作时按实际范围列出，不用一个完成百分比覆盖细项。
 
-[全局架构](ARCHITECTURE.md) · [交互图](architecture/current.html) · [基础设施F01～F15](FOUNDATIONS.md) · [实际路由目录](API_CATALOG.md) · [前端分区](FRONTEND_PLAN.md) · [JSON](feature-ledger.json) · [CSV](feature-ledger.csv)
+[全局架构](ARCHITECTURE.md) · [基础设施F01～F15](FOUNDATIONS.md) · [实际路由目录](API_CATALOG.md) · [JSON](feature-ledger.json) · [CSV](feature-ledger.csv)
 
 **状态**：已接入＝当前候选有新接口/页面或组件实现；部分完成＝列出的子集已接；旧版实现＝迁移参考有代码、当前管理入口未开放；开发中＝代码存在但验收未完成；待接入/待实现/设计已定＝后续工作。源码、自动化检查、部署、实机验收分别记录。副职业已完成隔离数据库与网页验收。
 
@@ -158,8 +158,8 @@
 
 | 编号 / 功能 | 状态、当前页面 | 当前实现范围 / 剩余 | 基础调用设施与接口 |
 | --- | --- | --- | --- |
-| **UI-01** 页面布局与主题编辑 | 已接入；GM导航/主题面板 | 主题调色、偏好保存及响应式。<br>后续：按完整功能重新组织页面 | [F11](FOUNDATIONS.md#f11)<br>`gm-web/shell.js；vendor/theme-studio.js` |
-| **UI-02** 独立静态GM分发 | 已接入；/console/ | 无需Node后台，私有网关同源提供。<br>后续：发行版本协商和部署管理 | [F01](FOUNDATIONS.md#f01) / [F11](FOUNDATIONS.md#f11)<br>`gm-web/index.html；package_gm_web.py` |
+| **UI-01** 页面布局与主题编辑 | 已接入；GM导航/主题面板 | 主题调色、偏好保存及响应式。<br>后续：按完整功能重新组织页面 | [F11](FOUNDATIONS.md#f11)<br>`gm-console/src/App.tsx；gm-console/src/purple.css` |
+| **UI-02** 独立静态GM分发 | 已接入；/console/ | 无需Node后台，私有网关同源提供。<br>后续：发行版本协商和部署管理 | [F01](FOUNDATIONS.md#f01) / [F11](FOUNDATIONS.md#f11)<br>`gm-console/index.html；scripts/package_gm_web.py` |
 | **UI-03** PWA/Android | 待实现；可选后续客户端 | Web已适配移动布局。<br>后续：安装/离线能力、设备凭据和原生适配 | [F01](FOUNDATIONS.md#f01) / [F02](FOUNDATIONS.md#f02) / [F11](FOUNDATIONS.md#f11)<br>`复用v1；当前无原生端或完整PWA` |
 
 ## 下一轮实现顺序

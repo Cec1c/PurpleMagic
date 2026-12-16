@@ -55,5 +55,7 @@
 ## 验证入口
 
 - `gateway/scripts/test_mysql.py`：一次性 MariaDB 单/双分片，有界投影、开通与金币原子提交、字段保持、同键并发重放、不同键旧版本冲突、保存/回执失败回滚、账号其他角色在线及后置上线、非法数量/缩容、签名/CSRF/跨账号令牌、流水隔离、损坏存档下回执恢复。
-- `scripts/verify_gateway_vault.py`：实际网页开通/扩容和金币操作、预览零写、丢失响应后换角色恢复、共享流水、另一管理员冲突、角色金币/点券保持、账号隔离、深浅主题、390px 和静置零请求。
+- [旧前端历史脚本](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/scripts/verify_gateway_vault.py)：实际网页开通/扩容和金币操作、预览零写、丢失响应后换角色恢复、共享流水、另一管理员冲突、角色金币/点券保持、账号隔离、深浅主题、390px 和静置零请求。
 - 实际 PVF 小文件读取：31 档/240 格/4 亿金币；解析回归覆盖新增/移除、摘要改变、金额上限、重复/非法档位、错误结构和超限文本。
+
+当前回归入口为 `python gateway/scripts/test_mysql.py` 与 `npm --prefix gm-console test`。本页旧前端浏览器验收结果为历史记录，对应脚本已移入 Git 历史；当前界面与预览方式见 [GM Console](../gm-console/README.md)。

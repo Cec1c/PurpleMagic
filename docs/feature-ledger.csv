@@ -67,6 +67,6 @@ GW-05,网关,安装包上传,已接入,Hub管理页,POST /admin/api/bundle/{vers
 GW-06,网关,公告发布,已接入,Hub公告页,GET /admin/api/state；PUT /admin/api/news,F08,If-Match修订、CSRF、签名发布,独立console接入,本仓源码/用户需求
 GW-07,网关,管理schema初始化,已接入,安装CLI,--init-management-schema,"F03,F04,F05",显式初始化、启动检查已有schema,版本迁移/回退流程继续规范,本仓源码/用户需求
 GW-08,网关,单进程运行与构建,已接入,配置/脚本,cmd/playergateway；build_gateway.py,"F08,F15",Windows/Linux产物，无游戏服务源码依赖,完整线上安装和容量验收,本仓源码/用户需求
-UI-01,前端,页面布局与主题编辑,已接入,GM导航/主题面板,gm-web/shell.js；vendor/theme-studio.js,F11,主题调色、偏好保存及响应式,按完整功能重新组织页面,本仓源码/用户需求
-UI-02,前端,独立静态GM分发,已接入,/console/,gm-web/index.html；package_gm_web.py,"F01,F11",无需Node后台，私有网关同源提供,发行版本协商和部署管理,本仓源码/用户需求
+UI-01,前端,页面布局与主题编辑,已接入,GM导航/主题面板,gm-console/src/App.tsx；gm-console/src/purple.css,F11,主题调色、偏好保存及响应式,按完整功能重新组织页面,本仓源码/用户需求
+UI-02,前端,独立静态GM分发,已接入,/console/,gm-console/index.html；scripts/package_gm_web.py,"F01,F11",无需Node后台，私有网关同源提供,发行版本协商和部署管理,本仓源码/用户需求
 UI-03,前端,PWA/Android,待实现,可选后续客户端,复用v1；当前无原生端或完整PWA,"F01,F02,F11",Web已适配移动布局,安装/离线能力、设备凭据和原生适配,本仓源码/用户需求

@@ -90,9 +90,8 @@ The external GMService owns administrator sessions, PVF definitions, queries, pe
 | Game-side gateway and Hub | `gateway/` | `PlayerGateway`: player APIs, signing/publication and private management transactions |
 | External GM and PVF | `gateway/` | `GMService` and offline `GMIndex`; full PVF indexes stay outside the game service |
 | GM Console | `gm-console/` | React/TypeScript static application served under `/console/` |
-| Offline tools and migration sources | `gm/` | Original GM tools, PVF tooling and compatibility contracts |
 
-The [network and API brief](docs/architecture/NETWORK_AND_CONTRACTS_20261019.md) separates game TCP, account HTTPS, management tunnels and download sources. It also distinguishes existing APIs from the proposed scheduler, publisher and launcher build workers. Download the repository and open the [offline overview](docs/architecture/overview-20261019.html), [network diagram](docs/architecture/network-20261019.html) or [module diagram](docs/architecture/modules-20261019.html) in a browser.
+The [network and API brief](docs/architecture/NETWORK_AND_CONTRACTS_20261019.md) separates game TCP, account HTTPS, management tunnels and download sources. It also distinguishes existing APIs from the proposed scheduler, publisher and launcher build workers. The one-time architecture diagrams remain in Git history.
 
 ### Reads, edits and recovery
 
@@ -141,7 +140,7 @@ npm run dev
 Open [http://127.0.0.1:8778/?demo=1](http://127.0.0.1:8778/?demo=1) for the standalone sample-data preview. The production build uses the real API adapter. For local integration with a disposable database, follow the [GM Console guide](docs/GM_CONSOLE_INTEGRATION_20261019.md); for service deployment configuration, see [external GM services](docs/GM_EXTERNAL_SERVICES.md).
 
 > [!NOTE]
-> `gm-console/` is the current frontend and design baseline. The first `gm-web/` is archived as `FROZEN_DO_NOT_REFERENCE`; production packaging uses `gm-console/dist/`.
+> `gm-console/` is the current frontend and design baseline. The first frontend is available in Git history only; production packaging uses `gm-console/dist/`.
 
 ## Build and check
 
@@ -157,15 +156,13 @@ python scripts/check_boundaries.py
 python scripts/build_gateway.py linux amd64
 ```
 
-The static package is `dist/gm-console/PurpleMagic-GM-Console.zip`. `PlayerGateway`, `GMService` and `GMIndex` are written to `dist/gateway/linux-amd64/`; replace `linux` with `windows` for Windows. Build the original GM tools with `python gm/scripts/build.py linux amd64`.
+The static package is `dist/gm-console/PurpleMagic-GM-Console.zip`. `PlayerGateway`, `GMService` and `GMIndex` are written to `dist/gateway/linux-amd64/`; replace `linux` with `windows` for Windows.
 
 ```text
 python scripts/verify_component.py gateway
-python scripts/verify_component.py gm
 python scripts/verify_component.py launcher --dotnet <dotnet8>
 python scripts/verify_component.py flutter --flutter <flutter>
 python gateway/scripts/test_mysql.py
-python gm/scripts/test_mysql.py
 ```
 
 Database checks create disposable MariaDB containers and require Docker. Build the launcher with `BUILD_FLUTTER.bat --flutter <flutter> --dotnet <dotnet8> --profile-dir <profile-directory> --output <new-output-directory>`. Supply the [signing profile and artwork](docs/LAUNCHER_INPUTS.md), then use `BUILD_PORTABLE.bat` to wrap the complete ZIP.
@@ -189,4 +186,4 @@ Database checks create disposable MariaDB containers and require Docker. Build t
 
 PurpleMagic's own project code is licensed under **GNU GPL v3 (`GPL-3.0-only`)**; see [LICENSE](LICENSE). Distribution of covered binaries or modified versions must retain the required notices and provide corresponding source under GPLv3.
 
-Imported code, dependencies and assets retain their original notices and licensing scope. See [licensing details](docs/LICENSING.md), [source provenance](docs/PROVENANCE.md), the [GM notice](gm/NOTICE.md), [current frontend notices](gm-console/THIRD_PARTY_NOTICES.md) and [archived frontend notices](gm-web/THIRD_PARTY_NOTICES.md).
+Imported code, dependencies and assets retain their original notices and licensing scope. See [licensing details](docs/LICENSING.md), [source provenance](docs/PROVENANCE.md), the [GM notice](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/gm/NOTICE.md), [current frontend notices](gm-console/THIRD_PARTY_NOTICES.md) and [archived frontend notices](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/gm-web/THIRD_PARTY_NOTICES.md).

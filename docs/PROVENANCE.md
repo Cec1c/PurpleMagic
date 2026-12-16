@@ -1,11 +1,12 @@
 # Source provenance
 
-`source-manifest.json` records every imported file, its source SHA256 and the
-extraction target. Files from the server working snapshot include uncommitted
+The [historical source manifest](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/docs/source-manifest.json)
+records every imported file, its source SHA256 and the extraction target. Files from the server working snapshot include uncommitted
 launcher changes; the server HEAD alone does not identify that snapshot.
 
-- `gm/`: Cec1c/DNF90GM at f5235bc3034492c3f58e07ea3dd85c81c5d228a6. Its own
-  NOTICE and pinned compatibility provenance remain under gm/.
+- The retired standalone GM module came from Cec1c/DNF90GM at
+  f5235bc3034492c3f58e07ea3dd85c81c5d228a6. Its [original notice](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/gm/NOTICE.md)
+  and [compatibility provenance](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/gm/docs/PROVENANCE.md) remain in Git history.
 - `launcher/`, gateway implementation and selected build helpers: the existing
   ServerS5A3 launcher working snapshot, pinned per file. The legacy WPF Player
   executable and game service application are excluded. Core compatibility and
@@ -19,11 +20,10 @@ The project was named PurpleMagic on 2026-10-17 and is hosted at
 [Cec1c/PurpleMagic](https://github.com/Cec1c/PurpleMagic). Its own project code
 is licensed under GNU GPL version 3 only; see [LICENSE](../LICENSE) and
 [licensing scope](LICENSING.md). The imported GM snapshot had no top-level
-license grant, as recorded in gm/NOTICE.md. Imported code and the launcher's
+license grant, as recorded in the [original notice](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/gm/NOTICE.md). Imported code and the launcher's
 original notices retain their attribution and licensing status. Reference
 projects CPA-Manager-Plus and CPAMP Theme Studio are MIT licensed; the archived
-GM Web includes Theme Studio material with its licenses, notices and reference
-manifest under gm-web/. The initial import manifest predates this integration work.
+GM Web included Theme Studio material; its [licenses, notices and reference manifest](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/gm-web/THIRD_PARTY_NOTICES.md) remain in Git history. The initial import manifest predates this integration work.
 
 Production secrets, player data, PVF, generated binaries and original private
 configuration are not part of the source manifest.
@@ -36,7 +36,7 @@ extraction identity. See [repository boundaries](REPOSITORY_BOUNDARIES.md).
 The 2026-10-17 live toolchain alignment imports launcher 0.2.15 from
 `69b41aa2d002b220e275bfd1ccb0789ea39d8a3e` and gateway delivery changes from
 `48173f229cb9165ce5cf29c0120654981b5e0c7f`. The verified source archives, original
-file hashes and merge decisions are recorded in [the import manifest](live-toolchain-import.json).
+file hashes and merge decisions are recorded in [the import manifest](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/docs/live-toolchain-import.json).
 The management listener, graceful shutdown, GM routes and announcement revision
 checks are retained from PurpleMagic. Deployment profiles and assets remain
 external build inputs.

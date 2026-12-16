@@ -12,9 +12,6 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--console-browser-script',type=Path)
-    parser.add_argument('--benefit-pvf-browser-script',type=Path)
-    parser.add_argument('--gold-benefit-browser-script',type=Path)
-    parser.add_argument('--feedback-browser-script',type=Path)
     parser.add_argument('--benefit-rewards-browser-script',type=Path)
     parser.add_argument('--queries-browser-script',type=Path)
     parser.add_argument('--run',default='Benefits|ItemRule|Standalone|V1|Managed',help='Go test name filter')
@@ -22,12 +19,6 @@ def main():
     args=parser.parse_args()
     if args.console_browser_script and not args.console_browser_script.is_file():
         parser.error('Console browser script does not exist')
-    if args.benefit_pvf_browser_script and not args.benefit_pvf_browser_script.is_file():
-        parser.error('Benefit PVF browser script does not exist')
-    if args.gold_benefit_browser_script and not args.gold_benefit_browser_script.is_file():
-        parser.error('Gold benefit browser script does not exist')
-    if args.feedback_browser_script and not args.feedback_browser_script.is_file():
-        parser.error('Feedback browser script does not exist')
     if args.benefit_rewards_browser_script and not args.benefit_rewards_browser_script.is_file():
         parser.error('Benefit rewards browser script does not exist')
     if args.queries_browser_script and not args.queries_browser_script.is_file():
@@ -67,13 +58,6 @@ def main():
         if args.benefit_rewards_browser_script:
             env['DNF90GM_BENEFIT_REWARDS_BROWSER_SCRIPT']=str(args.benefit_rewards_browser_script.resolve())
             env['DNF90GM_BENEFIT_REWARDS_BROWSER_OUTPUT']=str(out/'browser')
-        if args.feedback_browser_script:
-            env['DNF90GM_FEEDBACK_BROWSER_SCRIPT']=str(args.feedback_browser_script.resolve())
-            env['DNF90GM_FEEDBACK_BROWSER_OUTPUT']=str(out/'browser')
-        if args.gold_benefit_browser_script:
-            env['DNF90GM_GOLD_BENEFIT_BROWSER_SCRIPT']=str(args.gold_benefit_browser_script.resolve())
-        if args.benefit_pvf_browser_script:
-            env['DNF90GM_BENEFIT_PVF_BROWSER_SCRIPT']=str(args.benefit_pvf_browser_script.resolve())
         if args.console_browser_script:
             env['DNF90GM_V1_BROWSER_SCRIPT']=str(args.console_browser_script.resolve())
         with (out/'mysql.log').open('w',encoding='utf-8') as log:

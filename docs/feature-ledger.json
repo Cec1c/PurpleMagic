@@ -1076,7 +1076,7 @@
       "source": "本仓源码/用户需求",
       "status": "已接入",
       "ui": "GM导航/主题面板",
-      "api": "gm-web/shell.js；vendor/theme-studio.js",
+      "api": "gm-console/src/App.tsx；gm-console/src/purple.css",
       "facilities": [
         "F11"
       ],
@@ -1090,7 +1090,7 @@
       "source": "本仓源码/用户需求",
       "status": "已接入",
       "ui": "/console/",
-      "api": "gm-web/index.html；package_gm_web.py",
+      "api": "gm-console/index.html；scripts/package_gm_web.py",
       "facilities": [
         "F01",
         "F11"

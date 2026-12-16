@@ -1,13 +1,13 @@
 ## 2026-10-19 网络与接口重整方案
 
-新增[兰紫阅读入口](architecture/overview-20261019.html)、[目标网络图](architecture/network-20261019.html)、[模块分工图](architecture/modules-20261019.html)及[完整网络/API/生成器契约](architecture/NETWORK_AND_CONTRACTS_20261019.md)。包括通用部署端口与双向 SSH 示例、控制核心/PVF/发布器/Windows 构建节点分工、更新源字段、当前与拟新增接口。此次仅交付方案。
+保留[完整网络/API/生成器契约](architecture/NETWORK_AND_CONTRACTS_20261019.md)。一次性静态图已移出工作树，可从 Git 历史查阅。包括通用部署端口与双向 SSH 示例、控制核心/PVF/发布器/Windows 构建节点分工、更新源字段、当前与拟新增接口。此次仅交付方案。
 
 本次源码同步已纳入登录器 0.2.16，详见 `launcher-0.2.16-import.json`。
 
 <!-- orchid-live-20261019 -->
 ## 2026-10-19 兰紫 GM Console 真实接入
 
-新客户端 `gm-console/` 已接同源 Go v1 与 Hub，覆盖查询、八类背包、邮件、任务、成长/资产、自动福利、领域流水和公告/下载源/游戏连接。现有本服能力范围与余项见 [本轮接入与验收](GM_CONSOLE_INTEGRATION_20261019.md)。第一版 `gm-web/` 已封存，新打包入口使用 `gm-console/dist/`。新版已完成隔离数据库和浏览器接入验证；下文历史阶段描述保留作追溯。
+新客户端 `gm-console/` 已接同源 Go v1 与 Hub，覆盖查询、八类背包、邮件、任务、成长/资产、自动福利、领域流水和公告/下载源/游戏连接。现有本服能力范围与余项见 [本轮接入与验收](GM_CONSOLE_INTEGRATION_20261019.md)。第一版前端仅保留在 Git 历史中，新打包入口使用 `gm-console/dist/`。新版已完成隔离数据库和浏览器接入验证；下文历史阶段描述保留作追溯。
 
 <!-- 2026-10-18 -->
 外部 GM／PVF、持久邮件队列与福利调度已接入，见[服务分工与运行](GM_EXTERNAL_SERVICES.md)。下文同时保留本地一体模式。
@@ -16,21 +16,21 @@
 
 2026-10-19 源码快照。PurpleMagic 将 Flutter 登录器、Linux 网关、更新 Hub 和独立 GM Console 放在同一个仓库，分别构建、发行。游戏主机运行一个工具网关，外部主机运行 GM 服务；游戏服务和 MariaDB 是外部运行依赖。
 
-[交互式全局架构图](architecture/current.html) · [功能台账](FEATURE_LEDGER.md) · [基础设施与调用链](FOUNDATIONS.md) · [实际路由](API_CATALOG.md) · [前端重构分区](FRONTEND_PLAN.md) · [仓库边界](REPOSITORY_BOUNDARIES.md)
+[功能台账](FEATURE_LEDGER.md) · [基础设施与调用链](FOUNDATIONS.md) · [实际路由](API_CATALOG.md) · [仓库边界](REPOSITORY_BOUNDARIES.md)
 
 ## 当前组成
 
 | 组件 | 代码位置 | 当前职责 |
 | --- | --- | --- |
 | Windows 登录器 | `launcher/Flutter`、`Host`、`Engine`、`Core` | Flutter 界面；Host 通过标准输入输出的逐行 JSON RPC 调用 C# 引擎；处理注册、登录、更新、目录发现、客户端检查和启动 |
-| GM Console | `gm-console/` | React/TypeScript/Vite构建为独立静态资源；兰紫玻璃布局与主题编辑；调用私有管理接口。第一版`gm-web/`已封存。 |
+| GM Console | `gm-console/` | React/TypeScript/Vite构建为独立静态资源；兰紫玻璃布局与主题编辑；调用私有管理接口。第一版前端仅保留在 Git 历史中。 |
 | 玩家监听 | `gateway/cmd/playergateway/main.go` | 白名单代理登录/注册/状态，分发登录器更新；注入可信来源信息 |
 | 管理监听 | 同一进程的 `privateHandler` | `/console/` 与 `/api/v1/` 交给管理模块；`/admin/` 交给 Hub |
 | 管理模块 | `gateway/internal/management/` | 数据库连接池、类型化事务与回执；外部模式按需获取定义 |
 | 外部 GM | `gateway/cmd/gmservice/` | 管理会话、GM Web、PVF与索引、静态检索、邮件队列及福利调度 |
 | GM API 与领域 | `gateway/internal/services/gmtool/`、`internal/modules/dnf/adminops/` | 有界读取、预览、操作、事务回执；业务约束与事务放在领域/仓储 |
 | 更新 Hub | `gateway/internal/services/launcherhub/` | 配置内容源、检查版本、签名发布、公告、安装包缓存 |
-| PVF 离线工具 | `gateway/cmd/gmindex/`、`gm/cmd/` 的索引工具 | 按批准 PVF 的完整摘要生成、核对磁盘索引 |
+| PVF 离线工具 | `gateway/cmd/gmindex/` | 按批准 PVF 的完整摘要生成、核对磁盘索引 |
 | 游戏适配器 | `gateway/internal/modules/dnf/adminapi/` | 调用配置固定的游戏私有 `/api/game/admin`，查询在线状态、会话快照、目录等运行态信息 |
 | 外部存储与游戏服务 | 由游戏项目维护 | MariaDB 玩家存档和权威玩法结算；PurpleMagic 不包含游戏监听与服务启动入口 |
 
@@ -72,7 +72,7 @@ Redis 不属于当前管理模块的必要运行依赖；源码继承依赖不�
 
 ## 当前版本与上线依据
 
-当前集成候选已对齐登录器0.2.16的确切发行源码，保留目录发现、原生退出等待、下载恢复和程序／内容独立更新。网关合入内容寻址下载与百度分发，同时保留独立GM管理监听和公告版本校验。来源见[逐文件接入清单](live-toolchain-import.json)。副职业隔离数据库与浏览器验收已通过。
+当前集成候选已对齐登录器0.2.16的确切发行源码，保留目录发现、原生退出等待、下载恢复和程序／内容独立更新。网关合入内容寻址下载与百度分发，同时保留独立GM管理监听和公告版本校验。来源见[逐文件接入清单](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/docs/live-toolchain-import.json)。副职业隔离数据库与浏览器验收已通过。
 
 工具仓不负责推进游戏上线。若服务端改动依赖新 EXE，顺序为：最终 EXE 双端 Release/指定镜像 → 玩家实际更新通道验签验哈 → EXE/PVF/dstr/NPK/profile 完整匹配 → 部署依赖服务端。PVF 使用本服批准来源；索引按其摘要换代。
 
@@ -83,7 +83,7 @@ Redis 不属于当前管理模块的必要运行依赖；源码继承依赖不�
 - [当前管理路由入口](../gateway/internal/services/gmtool/managed.go)
 - [v1读取/操作路由](../gateway/internal/services/gmtool/api_v1.go) 与 [邮件/福利作业](../gateway/internal/services/gmtool/api_v1_operations.go)
 - [游戏运行接口客户端](../gateway/internal/modules/dnf/adminapi/client.go)
-- [公告页面挂载条件](../gm-web/announcements.js)
+- [公告编辑与发布](../gm-console/src/news/NewsManager.tsx)
 - [登录器Host协议](../launcher/Host/Program.cs)
 
-当前状态以本文件、功能台账及实际路由目录为准；`GM_GATEWAY_ARCHITECTURE.md` 和 `GM_API_V1_DRAFT.md` 保留早期设计背景。
+当前状态以本文件、功能台账及实际路由目录为准；早期迁移设计保留在 Git 历史中。

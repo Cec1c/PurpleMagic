@@ -90,9 +90,8 @@ GM 诊断可关联跨服务请求，并记录账号查询、福利详情和发�
 | 游戏接口网关与 Hub | `gateway/` | `PlayerGateway`：玩家 API、签名发布与私有管理事务 |
 | 外部 GM 与 PVF | `gateway/` | `GMService`、离线 `GMIndex`；完整 PVF 索引放在游戏服务外部 |
 | GM Console | `gm-console/` | React/TypeScript 静态网页，由 `/console/` 提供 |
-| 离线工具与迁移来源 | `gm/` | 原 GM 工具、PVF 工具及兼容契约 |
 
-[网络与接口方案](docs/architecture/NETWORK_AND_CONTRACTS_20261019.md)分别说明游戏 TCP、账号 HTTPS、管理隧道和下载源，并区分现有接口与调度核心、发布器、登录器构建 Worker 的下一版规划。下载仓库后，可在浏览器打开[离线阅读页](docs/architecture/overview-20261019.html)、[网络拓扑图](docs/architecture/network-20261019.html)和[模块分工图](docs/architecture/modules-20261019.html)。
+[网络与接口方案](docs/architecture/NETWORK_AND_CONTRACTS_20261019.md)分别说明游戏 TCP、账号 HTTPS、管理隧道和下载源，并区分现有接口与调度核心、发布器、登录器构建 Worker 的下一版规划。一次性架构图保留在 Git 历史中。
 
 ### 读取、修改与恢复
 
@@ -141,7 +140,7 @@ npm run dev
 打开 [http://127.0.0.1:8778/?demo=1](http://127.0.0.1:8778/?demo=1)，查看使用示例数据的独立视觉预览。生产构建使用真实 API 适配器。本地一次性数据库联调见 [GM Console 接入说明](docs/GM_CONSOLE_INTEGRATION_20261019.md)，服务配置见[外部 GM 运行说明](docs/GM_EXTERNAL_SERVICES.md)。
 
 > [!NOTE]
-> `gm-console/` 是当前前端与唯一设计基准。第一版 `gm-web/` 已封存为 `FROZEN_DO_NOT_REFERENCE`，正式打包使用 `gm-console/dist/`。
+> `gm-console/` 是当前前端与唯一设计基准。第一版前端仅保留在 Git 历史中，正式打包使用 `gm-console/dist/`。
 
 ## 构建与检查
 
@@ -157,15 +156,13 @@ python scripts/check_boundaries.py
 python scripts/build_gateway.py linux amd64
 ```
 
-网页包位于 `dist/gm-console/PurpleMagic-GM-Console.zip`。`PlayerGateway`、`GMService`、`GMIndex` 位于 `dist/gateway/linux-amd64/`；将 `linux` 换为 `windows` 可构建 Windows 版本。原 GM 工具使用 `python gm/scripts/build.py linux amd64` 构建。
+网页包位于 `dist/gm-console/PurpleMagic-GM-Console.zip`。`PlayerGateway`、`GMService`、`GMIndex` 位于 `dist/gateway/linux-amd64/`；将 `linux` 换为 `windows` 可构建 Windows 版本。
 
 ```text
 python scripts/verify_component.py gateway
-python scripts/verify_component.py gm
 python scripts/verify_component.py launcher --dotnet <dotnet8>
 python scripts/verify_component.py flutter --flutter <flutter>
 python gateway/scripts/test_mysql.py
-python gm/scripts/test_mysql.py
 ```
 
 数据库检查创建一次性 MariaDB 容器，需要 Docker。登录器使用 `BUILD_FLUTTER.bat --flutter <flutter> --dotnet <dotnet8> --profile-dir <profile-directory> --output <new-output-directory>` 构建；提供[签名 profile 与美术输入](docs/LAUNCHER_INPUTS.md)后，再以 `BUILD_PORTABLE.bat` 包装完整 ZIP。
@@ -189,4 +186,4 @@ python gm/scripts/test_mysql.py
 
 PurpleMagic 项目代码采用 **GNU GPL v3（GPL-3.0-only）**，完整条款见 [LICENSE](LICENSE)。分发受 GPL 覆盖的程序及修改版时，保留许可和版权声明，并按 GPLv3 提供对应源码。
 
-导入代码、第三方依赖与素材保留原有声明及许可范围，详见[许可说明](docs/LICENSING.md)、[源码来源](docs/PROVENANCE.md)、[GM 声明](gm/NOTICE.md)、[新版前端声明](gm-console/THIRD_PARTY_NOTICES.md)和[历史前端声明](gm-web/THIRD_PARTY_NOTICES.md)。
+导入代码、第三方依赖与素材保留原有声明及许可范围，详见[许可说明](docs/LICENSING.md)、[源码来源](docs/PROVENANCE.md)、[GM 声明](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/gm/NOTICE.md)、[新版前端声明](gm-console/THIRD_PARTY_NOTICES.md)和[历史前端声明](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/gm-web/THIRD_PARTY_NOTICES.md)。

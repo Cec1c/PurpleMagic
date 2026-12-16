@@ -304,12 +304,12 @@ func testV1DirectoryMySQL(t *testing.T, shards int) {
 	testV1OperationsWithGroup(t, s, g, db)
 	testV1ResourcesWithGroup(t, s, g, counted)
 	if script := os.Getenv("DNF90GM_V1_BROWSER_SCRIPT"); shards == 1 && script != "" {
-		s.www, err = newStaticHandler("wwwroot")
+		routes, err := newLocalConsoleHandler(s, localConsoleDist)
 		if err != nil {
 			t.Fatal(err)
 		}
 		s.items.entries[0].StackLimit = 1
-		server := httptest.NewServer(s.routes())
+		server := httptest.NewServer(routes)
 		defer server.Close()
 		command := exec.Command("python", script, "--url", server.URL)
 		if output, err := command.CombinedOutput(); err != nil {

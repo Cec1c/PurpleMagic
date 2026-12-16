@@ -14,11 +14,6 @@ COPY gateway/ ./
 RUN go build -mod=readonly -trimpath -ldflags="-s -w" -o /out/PlayerGateway ./cmd/playergateway && \
     go build -mod=readonly -trimpath -ldflags="-s -w" -o /out/GMService ./cmd/gmservice && \
     go build -mod=readonly -trimpath -ldflags="-s -w" -o /out/GMIndex ./cmd/gmindex
-WORKDIR /src/gm
-COPY gm/go.mod gm/go.sum ./
-RUN go mod download
-COPY gm/ ./
-RUN go build -mod=readonly -trimpath -ldflags="-s -w" -o /out/GMTool ./cmd/gmtool
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && \

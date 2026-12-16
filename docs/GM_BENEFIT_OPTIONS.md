@@ -33,4 +33,6 @@
 
 一次性单/双分片MariaDB覆盖两种去重范围、同键并发、旧PVF拒绝、无索引恢复、创建30天后仍从投递计期、自动新角色、停用/重新启用、删除邮件后的实例恢复及新旧规则分页。事务失败回滚沿用邮箱/账号边界并有专项验证。
 
-运行 `python gateway/scripts/test_mysql.py`；隔离预览启动后，`python scripts/verify_gateway_benefit_options.py` 验证实际页面、丢失响应、逐人实例、重复预览、手机主题及空闲零请求。
+运行 `python gateway/scripts/test_mysql.py`；[旧前端历史脚本](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/scripts/verify_gateway_benefit_options.py) 曾验证实际页面、丢失响应、逐人实例、重复预览、手机主题及空闲零请求。
+
+当前回归入口为 `python gateway/scripts/test_mysql.py` 与 `npm --prefix gm-console test`。本页旧前端浏览器验收结果为历史记录，对应脚本已移入 Git 历史；当前界面与预览方式见 [GM Console](../gm-console/README.md)。

@@ -65,8 +65,10 @@
 
 ## 验证与后续
 
-一次性 MariaDB 覆盖单/双分片、混合批次、100 封上限、原字段保持、并发重放与冲突、保存及回执失败回滚、后置在线回滚、真实领取及锁等待、签名/CSRF/归属与游标隔离。网页验证入口为 `python scripts/verify_gateway_mailbox.py`。
+一次性 MariaDB 覆盖单/双分片、混合批次、100 封上限、原字段保持、并发重放与冲突、保存及回执失败回滚、后置在线回滚、真实领取及锁等待、签名/CSRF/归属与游标隔离。历史网页验证记录见 [旧前端历史脚本](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/scripts/verify_gateway_mailbox.py)。
 
-跨页验证入口为 `python scripts/verify_gateway_mailbox_cleanup.py`，覆盖205封跨三批、准备及执行响应丢失后刷新恢复、未领取保护、结束任务、版本冲突、筛选、分页和移动布局。数据库另覆盖快照/进度/回执失败回滚、同版本并发与真实系统投递后的旧预览拒绝。
+历史跨页验证记录见 [旧前端历史脚本](https://github.com/Cec1c/PurpleMagic/blob/fb0b700ec6cc462b59e4467fe3d1bb62ade525e2/scripts/verify_gateway_mailbox_cleanup.py)，覆盖205封跨三批、准备及执行响应丢失后刷新恢复、未领取保护、结束任务、版本冲突、筛选、分页和移动布局。数据库另覆盖快照/进度/回执失败回滚、同版本并发与真实系统投递后的旧预览拒绝。
 
 后续补附件完整实例展示、邮件发放参数与任意收件名单。
+
+当前回归入口为 `python gateway/scripts/test_mysql.py` 与 `npm --prefix gm-console test`。本页旧前端浏览器验收结果为历史记录，对应脚本已移入 Git 历史；当前界面与预览方式见 [GM Console](../gm-console/README.md)。
