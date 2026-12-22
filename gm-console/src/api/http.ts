@@ -51,6 +51,7 @@ export class HttpClient {
   readonly cache = new QueryCache();
   readonly persistent = new PersistentCache();
   private generation = "";
+  get pvfChecksum() { return this.generation; }
   private generationAt = 0;
   private generationEnabled = false;
   private generationRead?: Promise<void>;

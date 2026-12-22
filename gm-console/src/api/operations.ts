@@ -713,6 +713,10 @@ export async function executeOperation(api: ConsoleAPI, p: Pending) {
           step.headers,
         );
         step.result = response.data ?? response;
+        if (step.path === "/api/v1/mail/send" &&
+            (step.result?.failed !== 0 || step.result.sent !== step.body.recipients.length)) {
+          throw new Error("部分收件人尚未确认投递，请使用原回执补发");
+        }
       } catch (e) {
         // Campaign state writes are revision guarded; recover only the exact desired readback.
         if (

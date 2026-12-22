@@ -1,3 +1,5 @@
+import { ItemIcon } from "../catalog/ItemIcon";
+import { itemRarities } from "../domain";
 import { DelayedSpinner, LoadingSkeleton } from "../Loading";
 import { numberDraft, draftNumber } from "../numeric";
 import { refreshDraftValue } from "../draft-refresh";
@@ -6,15 +8,12 @@ import { useState, useEffect, useRef } from "react";
 import {
   LoaderCircle,
   ArrowRightLeft,
-  Sword,
-  Package,
   SlidersHorizontal,
   ArrowDownUp,
   Trash2,
   RotateCcw,
   Save,
   ChevronRight,
-  Shield,
   LockKeyhole,
   Check,
 } from "lucide-react";
@@ -39,7 +38,8 @@ const rarityTone: Record<string, string> = {
   史诗: "gold",
   神器: "pink",
   稀有: "purple",
-  传说: "orange",
+  勇者: "valor",
+  传说: "legend",
   高级: "cyan",
 };
 function ItemEditor({
@@ -123,13 +123,7 @@ function ItemEditor({
         <span className="muted">槽位 {item.slot}</span>
       </div>
       <div className="item-overview">
-        <span className={`item-icon large ${rarityTone[item.rarity] || ""}`}>
-          {["武器", "辅助装备"].includes(item.category) ? (
-            <Sword size={27} />
-          ) : (
-            <Package size={27} />
-          )}
-        </span>
+        <ItemIcon id={item.id} rarity={itemRarities.findIndex(r => r === item.rarity)} />
         <div>
           <h2 className={`rarity-${item.rarity}`}>{item.name}</h2>
           <p>
@@ -458,17 +452,7 @@ export function Inventory({ state, character, request, notify }: PageProps) {
                           className="item-link"
                           onClick={() => setSelected(i.key)}
                         >
-                          <span
-                            className={`item-icon ${rarityTone[i.rarity] || ""}`}
-                          >
-                            {i.category === "武器" ? (
-                              <Sword size={19} />
-                            ) : i.category === "防具" ? (
-                              <Shield size={19} />
-                            ) : (
-                              <Package size={19} />
-                            )}
-                          </span>
+                          <ItemIcon id={i.id} rarity={itemRarities.findIndex(r => r === i.rarity)} />
                           <span>
                             <strong className={`rarity-${i.rarity}`}>
                               {i.name}

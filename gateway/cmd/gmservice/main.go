@@ -40,6 +40,9 @@ type config struct {
 	Gateway          servicehttp.Config `json:"gateway"`
 	ScanSeconds      int                `json:"scanSeconds"`
 	ScanEnabled      bool               `json:"scanEnabled"`
+
+	IconBasePackPath    string `json:"iconBasePackPath,omitempty"`
+	IconOverlayPackPath string `json:"iconOverlayPackPath,omitempty"`
 }
 
 func readConfig(path string) (config, error) {
@@ -119,10 +122,11 @@ func run(ctx context.Context, path string) error {
 	if c.SessionStorePath == "" {
 		c.SessionStorePath = c.QueuePath + ".sessions.json"
 	}
-	s, e := gmtool.NewCatalog(ctx, gmtool.Config{Password: c.LoginKeySHA256, LoginKeySHA256: c.LoginKeySHA256, SessionStorePath: c.SessionStorePath, ItemIndexCachePath: c.ItemIndexPath, Logger: logger}, source)
+	s, e := gmtool.NewCatalog(ctx, gmtool.Config{Password: c.LoginKeySHA256, LoginKeySHA256: c.LoginKeySHA256, SessionStorePath: c.SessionStorePath, ItemIndexCachePath: c.ItemIndexPath, IconBasePackPath: c.IconBasePackPath, IconOverlayPackPath: c.IconOverlayPackPath, Logger: logger}, source)
 	if e != nil {
 		return e
 	}
+	defer s.Stop()
 	queue, e := gmtool.OpenExternalQueue(c.QueuePath, peer)
 	if e != nil {
 		return e

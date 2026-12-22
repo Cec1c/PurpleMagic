@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"dnf90.local/gateway/internal/modules/dnf/jobmap"
 	dnfpvf "dnf90.local/gateway/internal/modules/dnf/pvf"
 )
 
@@ -25,7 +26,7 @@ const (
 	itemListStackable  = "stackable/stackable.lst"
 	itemListEquipment  = "equipment/equipment.lst"
 	itemIndexCacheFile = "gm-item-index.json"
-	itemIndexVersion   = 6
+	itemIndexVersion   = 7
 )
 
 var (
@@ -34,6 +35,11 @@ var (
 )
 
 type itemEntry struct {
+	Primary            string   `json:"primary"`
+	Sub                string   `json:"sub"`
+	AttachType         string   `json:"attachType"`
+	IconPath           string   `json:"iconPath"`
+	IconIndex          int      `json:"iconIndex"`
 	ID                 uint32   `json:"itemId"`
 	Name               string   `json:"name"`
 	Kind               string   `json:"kind"`
@@ -94,6 +100,8 @@ type itemIndex struct {
 	ready   bool
 	buildEr error
 
+	counts  itemFacets
+	version int
 	entries []itemEntry
 	byID    map[uint32]int
 
@@ -120,6 +128,10 @@ func (ix *itemIndex) start(ctx context.Context) {
 		}
 		started := time.Now()
 		if err := ix.build(ctx); err != nil {
+			if ix.isReady() {
+				ix.srv.cfg.Logger("dnf90 gm item index cache write failed", "error", err)
+				return
+			}
 			ix.mu.Lock()
 			ix.buildEr = err
 			ix.mu.Unlock()
@@ -261,6 +273,10 @@ func (ix *itemIndex) loadCache() error {
 				if err = decoder.Decode(&entry); err != nil {
 					return err
 				}
+				entry.Primary = intern(entry.Primary)
+				entry.Sub = intern(entry.Sub)
+				entry.IconPath = intern(entry.IconPath)
+				entry.AttachType = intern(entry.AttachType)
 				entry.Kind = intern(entry.Kind)
 				entry.Tag = intern(entry.Tag)
 				entry.Segment = intern(entry.Segment)
@@ -288,7 +304,7 @@ func (ix *itemIndex) loadCache() error {
 	if decoder.Decode(new(any)) != io.EOF {
 		return fmt.Errorf("trailing item summary data")
 	}
-	if payload.Version != itemIndexVersion || len(payload.Entries) == 0 {
+	if (payload.Version != 6 && payload.Version != itemIndexVersion) || len(payload.Entries) == 0 {
 		return fmt.Errorf("item index cache version %d is stale", payload.Version)
 	}
 	source, err := ix.srv.source()
@@ -300,6 +316,7 @@ func (ix *itemIndex) loadCache() error {
 		return fmt.Errorf("item index cache does not match the loaded PVF")
 	}
 	ix.mu.Lock()
+	ix.version = payload.Version
 	ix.setEntriesLocked(payload.Entries)
 	ix.mu.Unlock()
 	return nil
@@ -309,8 +326,16 @@ func (ix *itemIndex) setEntriesLocked(entries []itemEntry) {
 	ix.entries = entries
 	ix.byID = make(map[uint32]int, len(entries))
 	for pos := range entries {
-		ix.byID[entries[pos].ID] = pos
+		e := &entries[pos]
+		if e.Primary == "" {
+			// v6 has only the type tag. Never guess the missing icon or binding.
+			e.Primary, e.Sub = itemCategory(e.Kind, e.Tag, "")
+			e.AttachType = "unknown"
+			e.UsableJobLabels = usableJobLabels(e.UsableJob)
+		}
+		ix.byID[e.ID] = pos
 	}
+	ix.counts = countItems(entries, itemFilters{job: -1})
 	ix.ready = true
 	ix.buildEr = nil
 }
@@ -347,30 +372,65 @@ func (ix *itemIndex) build(ctx context.Context) error {
 		entries = append(entries, entry)
 	}
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(entries) == 0 {
+		return fmt.Errorf("item summary has no named entries")
+	}
 	ix.mu.Lock()
+	ix.version = itemIndexVersion
 	ix.setEntriesLocked(entries)
 	ix.mu.Unlock()
-	ix.writeCache(entries, itemIndexSourceChecksum(source))
-	return nil
+	checksum := itemIndexSourceChecksum(source)
+	if checksum == "" {
+		return nil
+	}
+	f, err := os.CreateTemp(filepath.Dir(ix.cachePath), ".items-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	payload := itemIndexFile{Version: itemIndexVersion, BuiltAt: time.Now().UTC().Format(time.RFC3339), PVFChecksum: checksum, Entries: entries}
+	err = json.NewEncoder(f).Encode(payload)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), ix.cachePath)
 }
 
-func (ix *itemIndex) writeCache(entries []itemEntry, checksum string) {
-	if checksum == "" {
-		return
+type ItemIndexReport struct {
+	Path        string `json:"path"`
+	Items       int    `json:"items"`
+	Version     int    `json:"version"`
+	PVFChecksum string `json:"pvfChecksum"`
+	Reused      bool   `json:"reused"`
+}
+
+// BuildItemIndex upgrades v6 on explicit builds. Runtime readers accept both versions.
+func BuildItemIndex(ctx context.Context, source dnfpvf.Source, path string) (ItemIndexReport, error) {
+	report := ItemIndexReport{Path: path, Version: itemIndexVersion, PVFChecksum: itemIndexSourceChecksum(source)}
+	if report.PVFChecksum == "" || strings.TrimSpace(path) == "" {
+		return report, fmt.Errorf("item index requires an archive SHA256 and summary path")
 	}
-	payload := itemIndexFile{Version: itemIndexVersion, BuiltAt: time.Now().UTC().Format(time.RFC3339), PVFChecksum: checksum, Entries: entries}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return
+	if err := ctx.Err(); err != nil {
+		return report, err
 	}
-	tmp := ix.cachePath + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
-		ix.srv.cfg.Logger("dnf90 gm item index cache write failed", "error", err)
-		return
+	s := &Server{deps: Deps{PVF: func() (dnfpvf.Source, error) { return source, nil }}, pvf: newPVFCache()}
+	ix := newItemIndex(path, s, nil)
+	if err := ix.loadCache(); err == nil && ix.version == itemIndexVersion {
+		report.Reused = true
+	} else if err := ix.build(ctx); err != nil {
+		return report, err
 	}
-	if err := os.Rename(tmp, ix.cachePath); err != nil {
-		ix.srv.cfg.Logger("dnf90 gm item index cache rename failed", "error", err)
-	}
+	report.Items = len(ix.entries)
+	return report, nil
 }
 
 func collectItemRefs(source dnfpvf.Source, listPath, kind string, out map[uint32]itemEntry) error {
@@ -449,6 +509,14 @@ func parseItemEntry(source dnfpvf.Source, entry *itemEntry) {
 		entry.Tag = firstItemTag(equipmentType)
 	}
 	entry.Special = itemSpecial(text)
+	category, _ := document.Text("item category")
+	entry.Primary, entry.Sub = itemCategory(entry.Kind, entry.Tag, category)
+	binding, _ := document.Text("attach type")
+	entry.AttachType = itemBinding(binding)
+	iconPath, _ := document.Text("icon")
+	if index, ok := document.Int("icon"); ok && index >= 0 {
+		entry.IconPath, entry.IconIndex = normalizeIconPath(iconPath), int(index)
+	}
 }
 
 // firstItemTag 返回类型串里的第一个 [tag]，lowercase，与 A21 的 FirstTag 同义。
@@ -507,6 +575,9 @@ var usableJobTokenLabels = map[string]string{
 	"demonic swordman": "黑暗武士",
 	"knight":           "守护者",
 	"creator":          "缔造者",
+	"creator mage":     "缔造者",
+	"demonic lancer":   "魔枪士",
+	"gun blader":       "枪剑士",
 	"at gunner":        "女神枪手",
 	"at fighter":       "男格斗家",
 	"at mage":          "男魔法师",
@@ -680,46 +751,14 @@ func isUnrestrictedUsableJob(usableJob string) bool {
 	return normalized == "" || normalized == "[any]" || normalized == "[all]"
 }
 
-// usableByJob 用职业 token 做包含匹配，无法判断时按“可用”处理，避免漏发。
 func usableByJob(usableJob string, job int) bool {
-	normalized := strings.ToLower(usableJob)
-	if normalized == "" {
+	if !jobmap.Valid(job) {
+		return false
+	}
+	if isUnrestrictedUsableJob(usableJob) {
 		return true
 	}
-	tokens := itemTagPattern.FindAllStringSubmatch(normalized, -1)
-	if len(tokens) == 0 {
-		return true
-	}
-	jobTokens := jobUsableTokens(job)
-	for _, token := range tokens {
-		value := strings.Join(strings.Fields(token[1]), " ")
-		for _, jobToken := range jobTokens {
-			if value == jobToken {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// jobUsableTokens 返回某个职业家族在 PVF [usable job] 里可能出现的全部 token。
-func jobUsableTokens(job int) []string {
-	switch {
-	case job >= 0 && job < 10:
-		return []string{"swordman", "at swordman"}
-	case job >= 10 && job < 20:
-		return []string{"fighter", "at fighter"}
-	case job >= 20 && job < 30:
-		return []string{"gunner", "at gunner"}
-	case job >= 30 && job < 40:
-		return []string{"mage", "at mage"}
-	case job >= 40 && job < 50:
-		return []string{"priest", "at priest"}
-	case job >= 50 && job < 60:
-		return []string{"thief"}
-	default:
-		return nil
-	}
+	return jobmap.MatchesQuestTag(usableJob, job) || job == 10 && strings.Contains(strings.ToLower(usableJob), "[creator]")
 }
 
 func matchItemExpiration(entry itemEntry, filter string, now int64) bool {
@@ -730,6 +769,8 @@ func matchItemExpiration(entry itemEntry, filter string, now int64) bool {
 	hasAbsolute := entry.AbsoluteExpireUnix > 0
 	hasPeriod := entry.UsablePeriodDays > 0
 	switch filter {
+	case "active":
+		return !hasAbsolute || entry.AbsoluteExpireUnix > now
 	case "limited":
 		return hasAbsolute || hasPeriod
 	case "none":

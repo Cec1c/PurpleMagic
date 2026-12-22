@@ -1,40 +1,29 @@
 import { useEnterMotion } from "../motion";
-import { useState, useEffect } from "react";
-import {
-  Send,
-  X,
-  Users,
-  Package,
-  Mail as MailIcon,
-  Trash2,
-  History,
-  Coins,
-} from "lucide-react";
+import { useState, useEffect, useRef } from "react";
+import { Send, ShoppingBasket, Mail as MailIcon, Trash2, History, Coins } from "lucide-react";
 import { useLive } from "../api/context";
 import { LoadMore, TaskDetail } from "../api/controls";
-import type { Attachment } from "../domain";
+import type { DTO } from "../api/model";
+import { catalogPage } from "../api/catalog";
 import { resolveRecipients } from "../domain";
-import { itemExpirationLabel } from "../item-expiration";
-import {
-  Tabs,
-  Field,
-  Pill,
-  Modal,
-  CheckBox,
-  Empty,
-  toggle,
-  number,
-  timestamp,
-  type PageProps,
-} from "../ui";
+import { Tabs, Pill, Modal, CheckBox, Empty, toggle, number, timestamp, type PageProps } from "../ui";
 import { PlayerPicker } from "./Players";
-import { ItemPicker } from "../ItemPicker";
-import {
-  appendAttachments,
-  canEnhanceAttachment,
-  canForgeAttachment,
-  isSingleCountEquipment,
-} from "../item-picker";
+import { UnifiedItemCatalog } from "../catalog/UnifiedItemCatalog";
+import { ItemIcon } from "../catalog/ItemIcon";
+import { Basket, type BasketTab } from "../catalog/Basket";
+import { attachment, maxQuantity, stats, type CatalogItem, type Line, type Shortcuts, type Upgrade } from "../catalog/model";
+
+const narrowQuery = "(max-width: 1149px)";
+function readShortcuts(key: string): Shortcuts {
+  try {
+    const value = JSON.parse(localStorage.getItem(key) || "{}");
+    if (Array.isArray(value.favorites) && Array.isArray(value.recent)) return {
+      favorites: value.favorites.filter(Number.isSafeInteger).slice(0, 50),
+      recent: value.recent.filter((r: DTO) => r && Number.isSafeInteger(r.id) && r.count > 0 && Number.isSafeInteger(r.count)).slice(0, 20),
+    };
+  } catch { /* Private browsing can disable storage. */ }
+  return { favorites: [], recent: [] };
+}
 
 export function MailPage({
   state,
@@ -43,7 +32,7 @@ export function MailPage({
   setSelection,
   request,
   openCharacterPicker,
-  mailComposeTick,
+  mailComposeTick, chooseCatalogCharacter, compact, toggleDensity, prefill, clearPrefill, notify,
 }: PageProps) {
   const live = useLive();
   const [taskId, setTaskId] = useState("");
@@ -52,7 +41,10 @@ export function MailPage({
     [title, setTitle] = useState("冒险补给"),
     [body, setBody] = useState("祝各位勇士冒险愉快！"),
     [gold, setGold] = useState(0),
-    [items, setItems] = useState<Attachment[]>([]),
+    [lines, setLines] = useState<Line[]>(() => prefill ? [prefill] : []),
+    [narrow, setNarrow] = useState(() => typeof matchMedia !== "undefined" && matchMedia(narrowQuery).matches),
+    [open, setOpen] = useState(!narrow || !!prefill),
+    [basketTab, setBasketTab] = useState<BasketTab>("draft"),
     [checked, setChecked] = useState<string[]>([]),
     [viewMail, setViewMail] = useState("");
   useEffect(() => {
@@ -75,9 +67,100 @@ export function MailPage({
     if (live && viewMail) void live.guard(() => live.mail(viewMail));
   }, [live, viewMail]);
   const motion = useEnterMotion(tab);
+  const key = "gm-items-v1-" + live?.http.pvfChecksum;
+  const [shortcuts, setShortcuts] = useState(() => readShortcuts(key));
+  const [saved, setSaved] = useState<CatalogItem[]>([]);
+  const cartButton = useRef<HTMLButtonElement>(null);
+  const pendingDraft = useRef<string>("");
+  const features = state.api?.features || {};
+  const writable = !!live && !!features["mail.write"] && !state.api?.busy;
+  const directReceipts: DTO[] = state.api?.resources.directReceipts?.rows || [];
+  useEffect(() => { if (prefill) clearPrefill?.(); }, [prefill]);
+  useEffect(() => {
+    const media = matchMedia(narrowQuery);
+    function resize() { setNarrow(media.matches); setOpen(!media.matches); }
+    media.addEventListener("change", resize);
+    return () => media.removeEventListener("change", resize);
+  }, []);
+  useEffect(() => {
+    try { localStorage.setItem(key, JSON.stringify(shortcuts)); } catch { /* Use memory only. */ }
+  }, [shortcuts, key]);
+  useEffect(() => {
+    if (!live || basketTab === "draft" || !open) return;
+    const abort = new AbortController();
+    const ids = basketTab === "favorites" ? shortcuts.favorites : shortcuts.recent.map(r => r.id);
+    setSaved([]);
+    async function load() {
+      for (let i = 0; i < ids.length && !abort.signal.aborted; i += 4) {
+        const rows = await Promise.all(ids.slice(i, i + 4).map(id =>
+          catalogPage(live!, "q=" + id + "&limit=1", abort.signal).then(v => v.items).catch(() => [])));
+        if (!abort.signal.aborted) setSaved(prev => [...prev, ...rows.flat().filter(item => !item.invalid)]);
+      }
+    }
+    void load();
+    return () => abort.abort();
+  }, [live, basketTab, open, shortcuts]);
+  useEffect(() => {
+    if (!live) return;
+    live.onMailDelivered = p => {
+      if (!p.mail) return;
+      const time = Date.now();
+      const added = p.mail.items.map(i => ({ id: Number(i.id), count: i.count, time,
+        upgrade: i.enhance || i.forge || i.amplifyType ? { level: i.enhance, forge: i.forge, stat: stats[(i.amplifyType || 0) - 1] } : undefined }));
+      setShortcuts(prev => ({ ...prev, recent: [...added, ...prev.recent.filter(r => !added.some(a => a.id === r.id))].slice(0, 20) }));
+      if (pendingDraft.current === p.id && !p.mail.quick && JSON.stringify(lines.map(attachment)) === JSON.stringify(p.mail.items)
+          && gold === p.steps[0].body.gold) {
+        setLines([]); setGold(0);
+        if (narrow) setOpen(false);
+      }
+    };
+    return () => { live.onMailDelivered = undefined; };
+  }, [live, lines, gold, narrow]);
+  function favorite(id: number) {
+    const ids = shortcuts.favorites;
+    if (!ids.includes(id) && ids.length >= 50) return notify("已收藏 50 件，请先取消部分收藏");
+    setShortcuts({ ...shortcuts, favorites: ids.includes(id) ? ids.filter(v => v !== id) : [id, ...ids] });
+  }
+  function edit(id: number, count: number, upgrade?: Upgrade) {
+    setLines(prev => count === 0 ? prev.filter(l => l.item.id !== id)
+      : prev.map(l => l.item.id === id ? { ...l, count, upgrade: upgrade ?? l.upgrade } : l));
+  }
+  function add(line: Line) {
+    const existing = lines.find(l => l.item.id === line.item.id);
+    if (existing) {
+      const total = existing.count + line.count;
+      if (total > maxQuantity) return notify("合计数量超出上限，请减少数量");
+      edit(line.item.id, total);
+    } else setLines(prev => [...prev, line]);
+    setBasketTab("draft");
+    if (narrow && !open) notify("已加入待发篮 · " + line.item.name);
+    else setOpen(true);
+  }
+  function prepare(quick?: Line, id?: string) {
+    if (!live || !writable) return;
+    const selected = id ? { accounts: [], characters: [id] } : selection;
+    if (narrow) setOpen(false);
+    void live.guard(async () => {
+      const pending = await live.prepare({
+        kind: "mail", quick: !!quick, recipients: id ? [id] : recipients,
+        title: quick ? "冒险补给" : title, body: quick ? "" : body, gold: quick ? 0 : gold,
+        items: (quick ? [quick] : lines).map(attachment),
+      }, selected);
+      if (pending && !quick) pendingDraft.current = pending.id;
+    });
+  }
+  const targets = state.characters.filter(c => recipients.includes(c.id));
+  const basket = <Basket lines={lines} targets={targets} subject={title} setSubject={setTitle}
+    body={body} gold={gold} setGold={setGold} setBody={setBody} disabled={!writable}
+    multi={!!features["mail.direct"] && !!features["mail.multiAttachment"]}
+    current={character.id && (recipients.length !== 1 || recipients[0] !== character.id)
+      ? () => setSelection({ accounts: [], characters: [character.id] }) : undefined}
+    tab={basketTab} setTab={setBasketTab} items={saved} edit={edit} add={add} shortcuts={shortcuts}
+    favorite={favorite} pick={() => setPicker(true)} send={() => prepare()}
+    close={narrow ? undefined : () => { setOpen(false); cartButton.current?.focus(); }} />;
   return (
     <div ref={motion} className="motion-section">
-      <div className="section-tabs">
+      <div className="ci-cart-header"><div className="section-tabs">
         <Tabs
           label="邮件工作区"
           items={[
@@ -89,252 +172,19 @@ export function MailPage({
           onChange={value => { live?.navigate("mail", true); setTab(value); }}
         />
       </div>
+      {tab === "compose" && <button ref={cartButton} className="ci-toggle-cart" aria-expanded={open}
+        onClick={() => setOpen(!open)}><ShoppingBasket size={16} />待发篮<b>{lines.length}</b></button>}</div>
       {tab === "compose" ? (
-        <div className="compose-layout item-compose-layout">
-          <form
-            className="glass content-panel"
-            onSubmit={(e) => {
-              e.preventDefault();
-              request({ kind: "mail", recipients, title, body, gold, items });
-            }}
-          >
-            <div className="panel-heading">
-              <h2>写一封邮件</h2>
-              <Pill>系统邮件</Pill>
-            </div>
-            <div className="recipient-strip">
-              <Users size={19} />
-              <div>
-                <strong>{recipients.length} 个收件角色</strong>
-                <span>
-                  {state.characters
-                    .filter((c) => recipients.includes(c.id))
-                    .map((c) => c.name)
-                    .join("、") || "尚未选择收件角色"}
-                </span>
-              </div>
-              <div className="recipient-strip-actions">
-                {!recipients.length && character.id && (
-                  <button
-                    type="button"
-                    className="secondary"
-                    onClick={() =>
-                      setSelection({ accounts: [], characters: [character.id] })
-                    }
-                  >
-                    仅发给 {character.name}
-                  </button>
-                )}
-                {recipients.length > 0 && (
-                  <button
-                    type="button"
-                    className="text-button"
-                    onClick={() => setSelection({ accounts: [], characters: [] })}
-                  >
-                    清空
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="secondary"
-                  onClick={() => setPicker(true)}
-                >
-                  选择收件人
-                </button>
-              </div>
-            </div>
-            <Field label="邮件标题">
-              <input
-                required
-                maxLength={80}
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="输入邮件标题"
-              />
-            </Field>
-            <Field label="邮件正文">
-              <textarea
-                rows={4}
-                value={body}
-                onChange={(e) => setBody(e.target.value)}
-                placeholder="给冒险家的话"
-              />
-            </Field>
-            <div className="form-divider" />
-            <div className="panel-heading">
-              <h3>附件与金币</h3>
-              <span className="muted">{items.length} 种物品</span>
-            </div>
-            {!items.length && <p className="attachment-empty">从物品列表添加附件，可一次勾选多种物品。</p>}
-            <div className="attachment-list">
-              {items.map((i) => {
-                const singleEquip = isSingleCountEquipment(i);
-                const showEnhance = canEnhanceAttachment(i);
-                const showForge = canForgeAttachment(i);
-                return (
-                  <div key={i.id} className="attachment-row">
-                    <Package size={19} />
-                    <span>
-                      <strong>{i.name}</strong>
-                      <small>
-                        ID {i.id} · {itemExpirationLabel(i.expiration)}
-                      </small>
-                    </span>
-                    <div className="attachment-controls">
-                      {showEnhance && (
-                        <label className="attachment-stat-field">
-                          强化
-                          <input
-                            aria-label={`${i.name} 强化等级`}
-                            type="number"
-                            min={0}
-                            max={31}
-                            value={Number.isFinite(i.enhance) ? i.enhance : 0}
-                            onChange={(e) => {
-                              const v = Number(e.target.value);
-                              setItems(
-                                items.map((x) =>
-                                  x.id === i.id
-                                    ? {
-                                        ...x,
-                                        enhance: Number.isFinite(v)
-                                          ? Math.max(0, Math.min(31, Math.trunc(v)))
-                                          : 0,
-                                      }
-                                    : x,
-                                ),
-                              );
-                            }}
-                          />
-                        </label>
-                      )}
-                      {showForge && (
-                        <label className="attachment-stat-field">
-                          锻造
-                          <input
-                            aria-label={`${i.name} 锻造等级`}
-                            type="number"
-                            min={0}
-                            max={8}
-                            value={Number.isFinite(i.forge) ? i.forge : 0}
-                            onChange={(e) => {
-                              const v = Number(e.target.value);
-                              setItems(
-                                items.map((x) =>
-                                  x.id === i.id
-                                    ? {
-                                        ...x,
-                                        forge: Number.isFinite(v)
-                                          ? Math.max(0, Math.min(8, Math.trunc(v)))
-                                          : 0,
-                                      }
-                                    : x,
-                                ),
-                              );
-                            }}
-                          />
-                        </label>
-                      )}
-                      <label>
-                        数量
-                        <input
-                          aria-label={`${i.name} 数量`}
-                          type="number"
-                          min={1}
-                          max={singleEquip ? 1 : 99999}
-                          disabled={singleEquip}
-                          value={singleEquip ? 1 : i.count}
-                          onChange={(e) =>
-                            setItems(
-                              items.map((x) =>
-                                x.id === i.id
-                                  ? { ...x, count: Number(e.target.value) }
-                                  : x,
-                              ),
-                            )
-                          }
-                        />
-                      </label>
-                      <button
-                        type="button"
-                        className="icon-button"
-                        aria-label={`移除 ${i.name}`}
-                        onClick={() => setItems(items.filter((x) => x.id !== i.id))}
-                      >
-                        <X size={16} />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            <Field label="每个角色获得的金币">
-              <input
-                type="number"
-                min="0"
-                max="2147483647"
-                value={gold}
-                onChange={(e) => setGold(Number(e.target.value))}
-              />
-            </Field>
-            <div className="form-footer">
-              <span>发送后在发放记录中查看结果</span>
-              <button
-                className="primary"
-                disabled={
-                  state.api?.busy || !recipients.length ||
-                  (!items.length && gold === 0 && !body.trim())
-                }
-              >
-                <Send size={16} />
-                发送给 {recipients.length} 个角色
-              </button>
-            </div>
-          </form>
-          <aside className="item-picker-column">
-            <ItemPicker api={state.api} multiple addedIds={items.map(i => i.id)} onChoose={(selected, count) => setItems(appendAttachments(items, selected, count))} />
-            <section className="glass content-panel summary-panel">
-            <h3>本次发放</h3>
-            <dl className="detail-list">
-              <div>
-                <dt>收件角色</dt>
-                <dd>{recipients.length} 位</dd>
-              </div>
-              <div>
-                <dt>附件种类</dt>
-                <dd>{items.length} 种</dd>
-              </div>
-              <div>
-                <dt>每角色金币</dt>
-                <dd>{number(gold)}</dd>
-              </div>
-              <div>
-                <dt>金币总计</dt>
-                <dd className="gold-text">
-                  {number(gold * recipients.length)}
-                </dd>
-              </div>
-            </dl>
-            <div className="form-divider" />
-            <h3>收件名单</h3>
-            <ul className="recipient-names">
-              {state.characters
-                .filter((c) => recipients.includes(c.id))
-                .map((c) => (
-                  <li key={c.id}>
-                    <span>
-                      {c.name}
-                      <small>
-                        {state.accounts.find((a) => a.id === c.accountId)?.name}
-                      </small>
-                    </span>
-                    <Pill>Lv.{c.level}</Pill>
-                  </li>
-                ))}
-            </ul>
-            {!recipients.length && <Empty title="选择收件人" />}
-            </section>
-          </aside>
+        <div className={"ci-workspace" + (open ? "" : " is-collapsed")}>
+          <UnifiedItemCatalog recipient={character.id ? character : undefined} compact={compact}
+            toggleDensity={toggleDensity} shortcuts={shortcuts} favorite={favorite} add={add} writable={writable}
+            chooseCharacter={after => chooseCatalogCharacter?.(after)}
+            quick={line => character.id ? prepare(line, character.id) : chooseCatalogCharacter?.(id => prepare(line, id))} />
+          {!narrow && <div className="ci-dock" inert={!open}><aside className="ci-side glass">{basket}</aside></div>}
+          {narrow && <button className="ci-mobile-cart primary" onClick={() => setOpen(true)}>
+            <ShoppingBasket size={16} />待发篮 · {lines.length} 种物品
+          </button>}
+          {open && narrow && !picker && <Modal title="待发邮件篮" onClose={() => setOpen(false)}>{basket}</Modal>}
         </div>
       ) : tab === "inbox" ? (
         !character.id ? (
@@ -357,7 +207,7 @@ export function MailPage({
             <h2>{character.name} 的邮箱</h2>
             <button
               className="danger-button"
-              disabled={!checked.length}
+              disabled={!checked.length || !features["mailbox.write"]}
               onClick={() => request({ kind: "delete-mail", ids: checked })}
             >
               <Trash2 size={15} />
@@ -435,12 +285,22 @@ export function MailPage({
             发放记录
           </h2>
           <div className="activity-list">
+            {directReceipts.map(r => <div key={r.id}>
+              <div><strong>{r.summary}</strong><small>{r.target} · 本次会话直发</small>
+                <span className="ci-receipt">{r.items.map((i: DTO) => <span className="ci-receipt" key={i.id}>
+                  <ItemIcon id={i.id} iconKey={i.iconKey} rarity={i.rarity} />{i.name} × {i.count}
+                </span>)}</span>
+                <details><summary>投递回执</summary>{r.results.map((v: DTO) => <p key={v.id}>
+                  {v.id} · 已发 {v.sent}/{v.total} · {v.results?.map((row: DTO) => "角色 " + row.characterId + " 邮件 " + row.mailIds?.join(", ")).join("、")}
+                </p>)}</details>
+              </div><time>{timestamp(r.at)}</time>
+            </div>)}
             {state.receipts
               .filter((r) => r.kind === "mail" || r.kind.startsWith("benefit"))
               .map((r) => (
                 <div key={r.id}>
                   <span className="activity-icon">
-                    <Send size={16} />
+                    {r.details?.reward?.attachments?.[0] ? <ItemIcon id={r.details.reward.attachments[0].itemId} /> : <Send size={16} />}
                   </span>
                   <div>
                     {live ? (
@@ -459,7 +319,7 @@ export function MailPage({
                 </div>
               ))}
           </div>
-          {!state.receipts.some(
+          {!directReceipts.length && !state.receipts.some(
             (r) => r.kind === "mail" || r.kind.startsWith("benefit"),
           ) && (
             <Empty
@@ -521,7 +381,7 @@ export function MailPage({
           <div className="attachment-list">
             {opened.items.map((i, n) => (
               <div key={n}>
-                <Package size={18} />
+                <ItemIcon id={i.id} />
                 <span>{i.name}</span>
                 <b>× {number(i.count)}</b>
               </div>

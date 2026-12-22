@@ -64,12 +64,12 @@ import {
 import { shouldRefreshOnVisibility } from "./api/http";
 import { ConsoleAPI } from "./api/console";
 import { emptyState } from "./api/model";
+import { IconProvider } from "./catalog/ItemIcon";
+import type { Line } from "./catalog/model";
 import { LiveContext } from "./api/context";
 import { LoginPanel, LiveConfirmation, OperationHistory } from "./api/controls";
 import { Empty } from "./ui";
-const demo =
-  import.meta.env.VITE_CONSOLE_MODE === "demo" ||
-  new URLSearchParams(location.search).get("demo") === "1";
+const demo = import.meta.env.VITE_CONSOLE_MODE === "demo";
 
 const navigation = [
   {
@@ -135,6 +135,7 @@ function readPreferences() {
       blur: 20,
       background: true,
       compact: false,
+      sidebarCollapsed: false,
       ...JSON.parse(localStorage.getItem(preferenceKey) || "{}"),
     };
   } catch {
@@ -144,6 +145,7 @@ function readPreferences() {
       blur: 20,
       background: true,
       compact: false,
+      sidebarCollapsed: false,
     };
   }
 }
@@ -167,6 +169,7 @@ export function App() {
     [pickCharacter, setPickCharacter] = useState(false),
     [manageAccount, setManageAccount] = useState<{ id: string; name?: string } | null>(null),
     [fromAntiCheat, setFromAntiCheat] = useState(false),
+    [prefill, setPrefill] = useState<Line>(),
     [mailComposeTick, setMailComposeTick] = useState(0),
     [mobileNav, setMobileNav] = useState(false),
     [reset, setReset] = useState(false);
@@ -326,7 +329,7 @@ export function App() {
       return;
     }
     if (live) {
-      void live.guard(() => live.prepare(command, selection));
+      void live.guard(async () => { await live.prepare(command, selection); });
       return;
     }
     try {
@@ -367,6 +370,9 @@ export function App() {
       });
   }
   const openAccount = (id: string, name?: string) => setManageAccount({ id, name });
+  const catalogChoice = useRef<((id: string) => void) | undefined>(undefined);
+  useEffect(() => { if (!pickCharacter) catalogChoice.current = undefined; }, [pickCharacter, section]);
+  const collapsed = preferences.sidebarCollapsed === true;
   const props: PageProps = {
     state,
     character,
@@ -379,6 +385,11 @@ export function App() {
     openAccount,
     openCharacterPicker: () => setPickCharacter(true),
     mailComposeTick,
+    chooseCatalogCharacter: after => { catalogChoice.current = after; setPickCharacter(true); },
+    prefill, clearPrefill: () => setPrefill(undefined),
+    composeItem: line => { setPrefill(line); setMailComposeTick(v => v + 1); go("mail"); },
+    compact: !!preferences.compact,
+    toggleDensity: () => setPreferences({ ...preferences, compact: !preferences.compact }),
   };
   const batchRecipients = resolveRecipients(state, selection);
   const hasBatchSelection = selection.accounts.length > 0 || selection.characters.length > 0;
@@ -407,7 +418,8 @@ export function App() {
   }
   return (
     <LiveContext.Provider value={live}>
-      <div className="app-shell">
+      <IconProvider>
+      <div className={section === "mail" && !s5a9 ? "app-shell catalog-mode" : "app-shell"} data-sidebar={collapsed ? "collapsed" : "expanded"}>
         {mobileNav && (
           <button
             className="nav-backdrop"
@@ -415,10 +427,10 @@ export function App() {
             onClick={() => setMobileNav(false)}
           />
         )}
-        <aside className={`sidebar ${mobileNav ? "open" : ""}`}>
+        <aside id="gm-navigation" className={`sidebar ${mobileNav ? "open" : ""}`}>
           <a
             href="#inventory"
-            className="brand"
+            className="brand" aria-label="PurpleMagic"
             onMouseEnter={() => preloadSection("inventory")}
             onClick={() => go("inventory")}
           >
@@ -435,7 +447,7 @@ export function App() {
             {navigation.filter((n) => n.id !== "settings" && n.id !== "system" && (!s5a9 || !["inventory", "activities", "benefits", "anti-cheat"].includes(n.id))).map((n) => (
               <a
                 href={`#${n.id}`}
-                aria-current={section === n.id ? "page" : undefined}
+                aria-label={n.label} aria-current={section === n.id ? "page" : undefined}
                 key={n.id}
                 className={section === n.id ? "active" : ""}
                 onMouseEnter={() => preloadSection(n.id)}
@@ -443,7 +455,7 @@ export function App() {
                 onClick={() => go(n.id)}
               >
                 <n.icon size={18} />
-                {n.label}
+                <span>{n.label}</span>
                 {section === n.id && (
                   <ChevronRight size={14} className="nav-indicator" />
                 )}
@@ -453,24 +465,24 @@ export function App() {
           <div className="sidebar-label">系统配置</div>
           <nav aria-label="系统配置">
             <a
-              href="#settings"
+              href="#settings" aria-label={s5a9 ? "游戏公告与广播" : "公告与下载源"}
               className={section === "settings" ? "active" : ""}
               onMouseEnter={() => preloadSection("settings")}
               onFocus={() => preloadSection("settings")}
               onClick={() => go("settings")}
             >
               <Megaphone size={18} />
-              {s5a9 ? "游戏公告与广播" : "公告与下载源"}
+              <span>{s5a9 ? "游戏公告与广播" : "公告与下载源"}</span>
             </a>
             {!s5a9 && <a
-              href="#system"
+              href="#system" aria-label="系统设置"
               className={section === "system" ? "active" : ""}
               aria-current={section === "system" ? "page" : undefined}
               onMouseEnter={() => preloadSection("system")}
               onFocus={() => preloadSection("system")}
               onClick={() => go("system")}
             >
-              <Settings2 size={18} />系统设置
+              <Settings2 size={18} /><span>系统设置</span>
             </a>}
           </nav>
           <div className="sidebar-bottom">
@@ -485,7 +497,7 @@ export function App() {
               </span>
             </div>
             <button
-              className="appearance-entry"
+              className="appearance-entry" aria-label="外观设置"
               onClick={() => setAppearance(true)}
             >
               <Palette size={17} />
@@ -506,6 +518,17 @@ export function App() {
             <small className="sidebar-copyright">让每一次管理更从容</small>
           </div>
         </aside>
+        <button
+          type="button"
+          className="sidebar-handle"
+          aria-controls="gm-navigation"
+          aria-expanded={!collapsed}
+          aria-label={collapsed ? "展开侧边栏" : "折叠侧边栏"}
+          title={collapsed ? "展开侧边栏" : "折叠侧边栏"}
+          onClick={() => setPreferences({ ...preferences, sidebarCollapsed: !collapsed })}
+        >
+          <ChevronRight size={15} aria-hidden="true" />
+        </button>
         <div className="app-right">
           <header className="topbar">
             <div className="topbar-left">
@@ -815,7 +838,11 @@ export function App() {
                   selection={selection}
                   setSelection={chooseSelection}
                   pickOnly
-                  onChoose={selectCharacter}
+                  onChoose={id => {
+                    selectCharacter(id);
+                    if (catalogChoice.current) catalogChoice.current(id);
+                    else if (section === "mail" && !s5a9) chooseSelection({ accounts: [], characters: [id] });
+                  }}
                   onManageAccount={(id, name) => {
                     setPickCharacter(false);
                     setManageAccount({ id, name });
@@ -1098,6 +1125,7 @@ export function App() {
           </Modal>
         )}
       </div>
+      </IconProvider>
     </LiveContext.Provider>
   );
 }

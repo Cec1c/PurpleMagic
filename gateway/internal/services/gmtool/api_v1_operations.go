@@ -35,6 +35,7 @@ func (s *Server) v1OperationRoutes(read, write *http.ServeMux) {
 	write.HandleFunc("POST /api/v1/benefits/{id}/state", s.v1CampaignState)
 	write.HandleFunc("POST /api/v1/benefits/{id}/delete", s.v1CampaignDelete)
 	write.HandleFunc("POST /api/v1/benefits/{id}/preview", s.v1CampaignPreview)
+	write.HandleFunc("POST /api/v1/mail/send", s.v1SendMail)
 	write.HandleFunc("POST /api/v1/mail/preview", s.v1MailPreview)
 	write.HandleFunc("POST /api/v1/mail/online-preview", s.v1OnlineMailPreview)
 	write.HandleFunc("POST /api/v1/tasks/{id}/run", s.v1RunTask)
@@ -232,7 +233,7 @@ func (s *Server) v1ResolveReward(in v1RewardInput, scope testbenefits.GrantScope
 			return j, name, &v1MailInputError{422, "invalid_item", "当前物品库没有可用的此物品"}
 		}
 		if entry.Kind == grantItemKindEquipment && in.Count != 1 {
-			return j, name, &v1MailInputError{422, "invalid_count", "装备每封邮件数量为 1"}
+			return j, name, &v1MailInputError{422, "invalid_count", "每个附件槽位只能放 1 件装备"}
 		}
 		j.Attachments[0].Extra = grantAttachmentExtra(entry, s.grantPVFDurability(entry))
 		name = entry.Name

@@ -150,6 +150,7 @@ func (s *Server) v1Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/quests", s.v1Quests)
 	mux.HandleFunc("GET /api/v1/quests/{questId}", s.v1QuestDetail)
 	mux.HandleFunc("GET /api/v1/items", s.v1Items)
+	mux.HandleFunc("GET /api/v1/items/facets", s.v1Items)
 	mux.HandleFunc("GET /api/v1/items/{itemId}", s.v1ItemDetail)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { v1Fail(w, r, 404, "not_found", "接口不存在", false) })
 	return diagnostics.Wrap("gm-api", s.cfg.Logger, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -342,6 +343,9 @@ func (s *Server) v1Capabilities(w http.ResponseWriter, r *http.Request) {
 	writable := s.deps.Benefits != nil && available && transactional
 	features := map[string]bool{"accounts.read": s.db != nil && err == nil, "characters.read": err == nil, "items.read": items, "mail.write": writable, "benefits.write": writable, "tasks.read": s.deps.Benefits != nil, "bans.write": false, "dungeonRuns.read": false}
 	_, currency := group.Account.(repository.AccountManagementUnitOfWork)
+	_, batch := group.Character.(repository.CharacterBatchSummaryReader)
+	features["mail.direct"] = writable && group.Account != nil && batch
+	features["mail.multiAttachment"] = features["mail.direct"]
 	features["system.settings"] = available && group.Settings != nil
 	features["query.cacheGeneration"] = s.v1PVFChecksum() != ""
 	features["currency.read"] = available && group.Account != nil

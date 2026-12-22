@@ -384,38 +384,49 @@ func (s *Server) v1Character(w http.ResponseWriter, r *http.Request) {
 	v1Reply(w, r, 200, v1Envelope{Data: map[string]any{"character": c, "online": online}})
 }
 func (s *Server) v1Items(w http.ResponseWriter, r *http.Request) {
-	q, err := v1ParseQuery(r, "kind")
+	q, f, err := parseItemFilters(r)
 	if err != nil {
 		v1Fail(w, r, 400, "invalid_query", "物品查询参数无效", false)
 		return
 	}
-	kind := q.Values.Get("kind")
-	if kind != "" && kind != "stackable" && kind != "equipment" {
-		v1Fail(w, r, 400, "invalid_query", "物品类型无效", false)
-		return
-	}
-	filter := v1Filter(q, kind+"\x00"+s.v1PVFChecksum()+"\x00"+strconv.Itoa(itemIndexVersion))
-	after, err := s.v1CursorAfter(q.Cursor, "items", filter)
-	offset := 0
-	if err == nil && after != "" {
-		offset, err = strconv.Atoi(after)
-	}
-	if err != nil || offset < 0 {
-		v1Fail(w, r, 400, "invalid_cursor", "分页游标无效或筛选已变更，请重新查询", false)
-		return
-	}
-	if s.items == nil || !s.items.isReady() || s.items.failure() != nil {
+	if !s.items.isReady() || s.items.failure() != nil {
 		v1Fail(w, r, 503, "item_index_unavailable", "物品目录尚未准备好，请稍后刷新", true)
 		return
 	}
-	entries, total := s.items.search(itemSearchQuery{Q: q.Q, Kind: kind, Limit: q.Limit, Offset: offset, Rarity: -1, UsableJob: -1})
+	if r.URL.Path == "/api/v1/items/facets" {
+		counts := s.items.facets(f)
+		sub := counts.sub[f.primary]
+		if sub == nil {
+			sub = map[string]int{}
+		}
+		v1Reply(w, r, 200, v1Envelope{Data: map[string]any{"primary": counts.primary, "sub": sub, "total": counts.total, "iconPackRev": s.icons.rev}})
+		return
+	}
+	q.Values.Del("cursor")
+	q.Values.Del("offset")
+	filter := v1Filter(q, q.Values.Encode()+"\x00"+s.v1PVFChecksum()+"\x00"+strconv.Itoa(itemIndexVersion))
+	after, err := s.v1CursorAfter(q.Cursor, "items", filter)
+	if err == nil && after != "" {
+		f.offset, err = strconv.Atoi(after)
+	}
+	if err != nil || f.offset < 0 {
+		v1Fail(w, r, 400, "invalid_cursor", "分页游标无效或筛选已变更，请重新查询", false)
+		return
+	}
+	entries, total := s.items.directory(f, q.Limit)
 	data := make([]map[string]any, 0, len(entries))
 	for _, e := range entries {
-		data = append(data, map[string]any{"itemId": strconv.FormatUint(uint64(e.ID), 10), "name": e.Name, "kind": e.Kind, "rarity": e.Rarity, "minLevel": e.MinLevel, "category": e.Tag, "segment": e.Segment, "stackLimit": strconv.FormatInt(e.StackLimit, 10), "invalid": e.Invalid, "templateExpiration": templateExpirationPayload(e)})
+		data = append(data, map[string]any{
+			"itemId": strconv.FormatUint(uint64(e.ID), 10), "name": e.Name, "kind": e.Kind,
+			"rarity": e.Rarity, "minLevel": e.MinLevel, "category": e.Tag, "segment": e.Segment,
+			"stackLimit": strconv.FormatInt(e.StackLimit, 10), "invalid": e.Invalid,
+			"templateExpiration": templateExpirationPayload(*e), "primary": e.Primary, "sub": e.Sub,
+			"attachType": e.AttachType, "usableJobLabels": e.UsableJobLabels, "iconKey": s.icons.key(*e),
+		})
 	}
 	page := v1Page{Limit: q.Limit}
-	if offset+len(entries) < total {
-		page.NextCursor = s.v1CursorToken("items", filter, strconv.Itoa(offset+len(entries)))
+	if f.offset+len(entries) < total {
+		page.NextCursor = s.v1CursorToken("items", filter, strconv.Itoa(f.offset+len(entries)))
 	}
-	v1Reply(w, r, 200, v1Envelope{Data: map[string]any{"items": data, "total": total}, Page: &page})
+	v1Reply(w, r, 200, v1Envelope{Data: map[string]any{"items": data, "total": total, "iconPackRev": s.icons.rev}, Page: &page})
 }

@@ -1,3 +1,6 @@
+import { ItemIcon } from "../catalog/ItemIcon";
+import { stats } from "../catalog/model";
+import { itemExpirationLabel } from "../item-expiration";
 import { useEffect, useState, useRef } from "react";
 import { KeyRound, ArrowRight, RefreshCw, CheckCircle2, Eye, EyeOff, Upload } from "lucide-react";
 import { useLive } from "./context";
@@ -158,6 +161,16 @@ export function LiveConfirmation({ pending: p }: { pending: Pending }) {
     >
       <p className="confirm-target">{p.target}</p>
       <p>{p.summary}</p>
+      {p.mail && <div className="ci-confirm">
+        {p.mail.body && <p className="ci-detail-full">{p.mail.body}</p>}
+        {p.mail.items.map(i => <div className="ci-confirm-line" key={i.id}>
+          <ItemIcon id={i.id} iconKey={i.iconKey} rarity={i.rarity} />
+          <div>{i.name} <small>#{i.id} · {itemExpirationLabel(i.expiration)}
+            {!!i.amplifyType && " · 增幅 " + stats[i.amplifyType - 1]}
+            {!!i.enhance && " +" + i.enhance}{!!i.forge && " · 锻造 " + i.forge}</small>
+          </div><strong>× {i.count}</strong>
+        </div>)}
+      </div>}
       {p.steps.some(s => /\/(inventory|quest|rename|adventure-rename|level|profession|skill-point|gold|mailbox|container|vault|expert-job|dungeon-quota)-operations$/.test(s.path)) && (
         <p className="muted">
           {api.meta.systemSettings?.carbonMode ? (
@@ -197,6 +210,7 @@ export function LiveConfirmation({ pending: p }: { pending: Pending }) {
           <li key={s.id}>
             {s.done && <CheckCircle2 size={14} />}
             <strong>{s.label}</strong>
+            {s.path === "/api/v1/mail/send" && s.result && <span>已发送 {s.result.sent}/{s.result.total} 人</span>}
             {s.result?.equipmentSlots && <span>{questSlotSummary(s.result.equipmentSlots, s.done)}</span>}
             {s.done && s.kind === "activities" && (
               <span>{`配置版本 ${s.result?.revision} · ${s.result?.restartRequired ? "等待游戏服务重启" : "已生效"}`}</span>
