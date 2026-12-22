@@ -8,6 +8,7 @@ import "./responsive.css";
 import "./live.css";
 import "./motion.css";
 import "./brand.css";
+import "./catalog/catalog.css";
 
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

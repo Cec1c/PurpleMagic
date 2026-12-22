@@ -35,6 +35,12 @@ export type Account = {
   rawPoints?: string;
 };
 export type ItemExpiration = { known: boolean; absoluteExpireTime: number; usablePeriodDays: number };
+export const itemRarities = ["普通", "高级", "稀有", "神器", "史诗", "勇者", "传说"] as const;
+export const jobNames = [
+  "鬼剑士(男)", "格斗家(女)", "神枪手(男)", "魔法师(女)", "圣职者(男)", "神枪手(女)",
+  "暗夜使者", "格斗家(男)", "魔法师(男)", "黑暗武士", "缔造者", "鬼剑士(女)",
+  "守护者", "魔枪士", "圣职者(女)", "枪剑士",
+] as const;
 export type Item = {
   expiration?: ItemExpiration;
   key: string;
@@ -45,7 +51,7 @@ export type Item = {
   id: string;
   name: string;
   category: string;
-  rarity: "普通" | "高级" | "稀有" | "神器" | "史诗" | "传说";
+  rarity: (typeof itemRarities)[number] | "未标注";
   count: number;
   level: number;
   enhance: number;
@@ -75,6 +81,10 @@ export type Quest = {
   level: number;
 };
 export type Attachment = {
+  stackLimit?: number;
+  amplifyType?: number;
+  iconKey?: string;
+  rarity?: number;
   expiration?: ItemExpiration;
   id: string;
   name: string;
@@ -217,6 +227,7 @@ export type Command =
   | { kind: "account-currency"; accountId: string; mode: CeraMode; amountText: string; standalone?: boolean }
   | {
       kind: "mail";
+      quick?: boolean;
       recipients: string[];
       title: string;
       body: string;

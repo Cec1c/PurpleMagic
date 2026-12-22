@@ -30,3 +30,113 @@
     min-height: 36px;
   }
 }
+
+/* Keep the handle outside the scrolling navigation and share the same edge
+   with the content column. On phones the original full drawer takes over. */
+.sidebar-handle { display: none; }
+@media (min-width: 761px) {
+  .app-shell {
+    --sidebar-width: 212px;
+    --sidebar-edge: calc(12px + var(--sidebar-width));
+    --sidebar-motion: 240ms var(--motion-ease);
+  }
+  .app-shell[data-sidebar="collapsed"] { --sidebar-width: 68px; }
+  .sidebar {
+    width: var(--sidebar-width);
+    overflow-x: hidden;
+    transition: width var(--sidebar-motion);
+  }
+  .app-right { margin-left: var(--sidebar-edge); transition: margin-left var(--sidebar-motion); }
+  .sidebar-handle {
+    display: grid;
+    position: fixed;
+    z-index: 41;
+    top: 30px;
+    bottom: 30px;
+    left: var(--sidebar-edge);
+    transform: translateX(-50%);
+    width: 16px;
+    padding: 0;
+    border-radius: 12px;
+    justify-content: center;
+    align-content: start;
+    padding-top: 53px;
+    color: var(--text-2);
+    transition: left var(--sidebar-motion), color var(--motion-fast);
+  }
+  .sidebar-handle::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 50%;
+    width: 2px;
+    background: linear-gradient(transparent, var(--accent) 9%, var(--accent) 91%, transparent);
+    opacity: 0;
+    transition: opacity var(--motion-fast);
+  }
+  .sidebar-handle svg {
+    box-sizing: content-box;
+    padding: 7px 3px;
+    border-radius: 12px;
+    background: var(--surface-1);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--shadow-1);
+    transform: rotate(180deg);
+    transition: transform var(--sidebar-motion), border-color var(--motion-fast);
+  }
+  .sidebar-handle:is(:hover, :focus-visible) { color: var(--accent); }
+  .sidebar-handle:is(:hover, :focus-visible)::before { opacity: .52; }
+  .sidebar-handle:is(:hover, :focus-visible) svg { border-color: var(--accent); }
+  .sidebar-handle[aria-expanded="false"] svg { transform: rotate(0); }
+
+  .sidebar-label { flex: none; }
+  @media (max-height: 960px) {
+    .sidebar .brand { margin-bottom: 30px; }
+    .sidebar-bottom { padding-top: 12px; }
+  }
+  .sidebar :is(.brand > div, .sidebar-label, nav a > span, .nav-indicator,
+    .source-state, .sidebar-bottom button > span, .sidebar-bottom button > svg:last-child,
+    .sidebar-copyright) {
+    max-width: 180px;
+    white-space: nowrap;
+    overflow: hidden;
+    transition: opacity 160ms ease, max-width var(--sidebar-motion);
+  }
+  .sidebar :is(nav a, .brand, .appearance-entry, .token-entry) > svg:first-child { flex-shrink: 0; }
+  [data-sidebar="collapsed"] .sidebar :is(.brand > div, .sidebar-label, nav a > span,
+    .nav-indicator, .source-state, .sidebar-bottom button > span, .sidebar-bottom button > svg:last-child,
+    .sidebar-copyright) {
+    opacity: 0;
+    max-width: 0;
+    padding-inline: 0;
+    margin-inline: 0;
+    visibility: hidden;
+    transition: opacity 90ms ease, max-width var(--sidebar-motion), visibility 0s 140ms;
+  }
+  /* Keep the icon column stationary as the labels fade on either side of a toggle. */
+  [data-sidebar="collapsed"] .sidebar :is(.brand, nav a, .appearance-entry, .token-entry) { gap: 0; }
+  [data-sidebar="collapsed"] .sidebar .brand { padding-inline: 3px; }
+  [data-sidebar="collapsed"] .sidebar .appearance-entry { padding-inline: 12.5px; }
+  [data-sidebar="collapsed"] .sidebar .token-entry { padding-inline: 12px; }
+  [data-sidebar="collapsed"] .sidebar .sidebar-label { height: 16px; }
+  [data-sidebar="collapsed"] .sidebar nav + .sidebar-label + nav {
+    border-top: 1px solid var(--glass-border);
+    padding-top: 13px;
+    margin-top: -14px;
+  }
+  [data-sidebar="collapsed"] .sidebar [aria-label]:is(a, button):is(:hover, :focus-visible)::after {
+    content: attr(aria-label);
+    position: fixed;
+    left: calc(var(--sidebar-edge) + 12px);
+    padding: 6px 10px;
+    white-space: nowrap;
+    font-size: 12px;
+    font-weight: 500;
+    border-radius: 8px;
+    color: var(--text-1);
+    background: var(--surface-1);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--shadow-2);
+    pointer-events: none;
+    animation: orchid-fade 150ms ease-out;
+  }
+}

@@ -212,6 +212,10 @@ func (s *Server) ExternalHandlerContext(serviceCtx context.Context, webRoot, pub
 			writeOK(w, reply)
 			return
 		}
+		if !s.cfg.RemoteCatalog && strings.HasPrefix(r.URL.Path, "/console/icons/") {
+			s.consoleIcon(w, r)
+			return
+		}
 		if !strings.HasPrefix(r.URL.Path, "/api/v1/") {
 			base.ServeHTTP(w, r)
 			return

@@ -85,7 +85,7 @@ func (s *Store) EnsureSchema(ctx context.Context) error {
 			return err
 		}
 	}
-	for _, kind := range []string{"v2_campaigns", "v2_jobs", "v3_campaigns", "v3_jobs"} {
+	for _, kind := range []string{"v2_campaigns", "v2_jobs", "v3_campaigns", "v3_jobs", "direct_mail"} {
 		if _, err := s.db.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS "+s.prefix+"_benefit_"+kind+" (id CHAR(32) PRIMARY KEY, created_at DATETIME(6) NOT NULL, payload LONGTEXT NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"); err != nil {
 			return err
 		}

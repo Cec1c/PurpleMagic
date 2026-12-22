@@ -115,7 +115,7 @@ func TestV1ExternalCatalogParityAndIsolation(t *testing.T) {
 		t.Fatal(e)
 	}
 	handler := cat.ExternalHandler("", "", peer)
-	for _, path := range []string{"/api/v1/items", "/api/v1/quests", "/api/v1/quests/1"} {
+	for _, path := range []string{"/api/v1/items", "/api/v1/items/facets", "/api/v1/quests", "/api/v1/quests/1"} {
 		r := httptest.NewRequest("GET", path, nil)
 		r.AddCookie(&http.Cookie{Name: CookieName, Value: token})
 		w := httptest.NewRecorder()

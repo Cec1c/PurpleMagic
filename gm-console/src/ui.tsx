@@ -14,7 +14,13 @@ export type PageProps = {
   go: (section: Section) => void;
   openAccount?: (accountId: string, accountName?: string) => void;
   openCharacterPicker?: () => void;
+  chooseCatalogCharacter?: (after: (id: string) => void) => void;
   mailComposeTick?: number;
+  prefill?: import("./catalog/model").Line;
+  clearPrefill?: () => void;
+  composeItem?: (line: import("./catalog/model").Line) => void;
+  compact?: boolean;
+  toggleDensity?: () => void;
 };
 export const number = (value: number | string) =>
   typeof value === "string" && /^-?\d+$/.test(value)

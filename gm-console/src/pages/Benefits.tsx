@@ -1,14 +1,15 @@
 import { useState, useEffect } from "react";
 import { useLive } from "../api/context";
-import { ItemPicker } from "../ItemPicker";
-import type { CatalogItem } from "../item-picker";
+import { UnifiedItemCatalog } from "../catalog/UnifiedItemCatalog";
+import { ItemIcon } from "../catalog/ItemIcon";
+import type { CatalogItem } from "../catalog/model";
 import { itemExpirationLabel } from "../item-expiration";
 import { LoadMore, TaskDetail } from "../api/controls";
 import { Gift, Pause, Play, Plus, Trash2 } from "lucide-react";
 import { Field, CheckBox, Pill, number, type PageProps } from "../ui";
 import { BenefitReconciliation } from "../api/BenefitReconciliation";
 
-export function BenefitsPage({ state, request }: PageProps) {
+export function BenefitsPage({ state, request, character, chooseCatalogCharacter, compact, toggleDensity }: PageProps) {
   const live = useLive();
   const [campaignId, setCampaignId] = useState("");
   useEffect(() => {
@@ -54,7 +55,7 @@ export function BenefitsPage({ state, request }: PageProps) {
                   cera: benefitCera,
                   grantScope,
                   item: rewardKind === "item" ? {
-                    id: itemId.trim(), name: selectedItem?.id === itemId.trim() ? selectedItem.name : itemId.trim(),
+                    id: itemId.trim(), name: String(selectedItem?.id) === itemId.trim() && selectedItem ? selectedItem.name : itemId.trim(),
                     count: itemCount, enhance: 0,
                   } : undefined,
                   enabled,
@@ -104,7 +105,7 @@ export function BenefitsPage({ state, request }: PageProps) {
                   </Field>
                 </>}
               </div>
-              {rewardKind === "item" && selectedItem && <div className="selected-reward"><strong>{selectedItem.name}</strong><small>ID {selectedItem.id} · {itemExpirationLabel(selectedItem.expiration)}</small></div>}
+              {rewardKind === "item" && selectedItem && <div className="selected-reward"><ItemIcon item={selectedItem} /><strong>{selectedItem.name}</strong><small>ID {selectedItem.id} · {itemExpirationLabel(selectedItem.expiration)}</small></div>}
               {rewardKind === "cera" && <p className="muted benefit-reward-hint">点券直接存入账号，所有角色共享；收件角色收到到账通知。每账号仅发放一次。</p>}
               {rewardKind === "item" && <p className="muted benefit-reward-hint">道具通过邮件发放，装备每封数量为 1。每条规则发放一种道具。</p>}
               <div className="check-options">
@@ -127,13 +128,21 @@ export function BenefitsPage({ state, request }: PageProps) {
               </div>
               <div className="form-footer">
                 <span>发放范围：全部现有角色{future ? "及未来角色" : ""}</span>
-                <button className="primary">
+                <button className="primary" disabled={!state.api?.features["benefits.write"]}>
                   <Gift size={16} />
                   创建{enabled ? "并启用" : ""}
                 </button>
               </div>
             </form>
-            {rewardKind === "item" && <ItemPicker api={state.api} selectedId={itemId} onChoose={items => { setSelectedItem(items[0]); setItemId(items[0].id); }} />}
+            {rewardKind === "item" && <div className="ci-workspace standalone">
+              <UnifiedItemCatalog mode="benefit" recipient={character.id ? character : undefined}
+                chooseCharacter={after => chooseCatalogCharacter?.(after)} compact={compact} toggleDensity={toggleDensity}
+                writable={!!state.api?.features["benefits.write"]}
+                add={({item, count}) => {
+                  setSelectedItem(item); setItemId(String(item.id));
+                  setItemCount(item.kind === "equipment" ? 1 : count);
+                }} />
+            </div>}
             </div>
           )}
           <div className="table-panel glass">
@@ -160,7 +169,7 @@ export function BenefitsPage({ state, request }: PageProps) {
                           · {b.scopeLabel || "每角色一次"}
                         </small>
                       </td>
-                      <td className="gold-text">{b.rewardSummary || `金币 ${number(b.gold)}`}</td>
+                      <td className="gold-text">{b.item && <ItemIcon id={b.item.id} />}{b.rewardSummary || `金币 ${number(b.gold)}`}</td>
                       <td>
                         {live ? (
                           <button

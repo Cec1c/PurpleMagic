@@ -551,6 +551,7 @@ func NewCatalog(ctx context.Context, cfg Config, source dnfpvf.Source) (*Server,
 	if _, e := s.questReadIndex(ctx); e != nil {
 		return nil, e
 	}
+	s.icons = loadConsoleIcons(cfg)
 	return s, nil
 }
 

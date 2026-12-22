@@ -89,6 +89,7 @@ export type Step = {
   refreshed?: boolean;
 };
 export type Pending = {
+  mail?: { items: import("../domain").Attachment[]; body: string; quick: boolean };
 	inventoryForceAvailable?: boolean;
   activityChanges?: { id: number; name: string; before: boolean; enabled: boolean }[];
   id: string;

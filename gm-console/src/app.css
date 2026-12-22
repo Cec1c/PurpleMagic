@@ -2035,3 +2035,29 @@ td strong {
 @media (max-width: 720px) {
   .s5a9-page .field-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+:root {
+  --grade-0: #f0e9f3;
+  --grade-1: #68d5ff;
+  --grade-2: #be98ff;
+  --grade-3: #ff83cd;
+  --grade-4: #ffc454;
+  --grade-5: #ff7979;
+  --grade-6: #ff914b;
+}
+:root[data-theme="light"] {
+  --grade-0: #473c4f;
+  --grade-1: #116692;
+  --grade-2: #6d3eb5;
+  --grade-3: #a92670;
+  --grade-4: #945700;
+  --grade-5: #b62734;
+  --grade-6: #ac4509;
+}
+.rarity-普通 { color: var(--grade-0) !important; }
+.rarity-高级 { color: var(--grade-1) !important; }
+.rarity-稀有 { color: var(--grade-2) !important; }
+.rarity-神器 { color: var(--grade-3) !important; }
+.rarity-史诗 { color: var(--grade-4) !important; }
+.rarity-勇者, .pill.valor, .item-icon.valor { color: var(--grade-5) !important; }
+.rarity-传说, .pill.legend, .item-icon.legend { color: var(--grade-6) !important; }
