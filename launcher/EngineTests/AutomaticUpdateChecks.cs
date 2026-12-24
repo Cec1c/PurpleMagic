@@ -46,6 +46,22 @@ internal static class AutomaticUpdateChecks
         check(new Preferences().AutoCheck, "new installations enable automatic updates");
         check(JsonSerializer.Deserialize("{}", WireJson.Default.Preferences)!.AntiCheatConsentVersion == 0, "legacy preferences require initial protection disclosure consent");
         check(JsonSerializer.Deserialize("{}", WireJson.Default.Preferences)!.AutoCheck, "missing legacy preference defaults to enabled");
+        foreach (var legacyRoute in new[] { "backup", "primary", "", "unknown" })
+        {
+            var healedState = Path.Combine(temp, "route-heal-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(healedState);
+            File.WriteAllBytes(Path.Combine(healedState, "preferences.json"), JsonSerializer.SerializeToUtf8Bytes(new Preferences(DownloadSourcePreference: legacyRoute), WireJson.Default.Preferences));
+            using (var healed = new LauncherEngine(profile, healedState))
+            {
+                check(healed.State.Preferences.DownloadSourcePreference == "auto", "legacy download route is normalized in memory: " + (legacyRoute == "" ? "empty" : legacyRoute));
+                check(JsonSerializer.Deserialize(File.ReadAllBytes(Path.Combine(healedState, "preferences.json")), WireJson.Default.Preferences)!.DownloadSourcePreference == "auto",
+                    "legacy download route normalization is atomically persisted: " + (legacyRoute == "" ? "empty" : legacyRoute));
+                await healed.SavePreferences(new Preferences(DownloadSourcePreference: "backup"));
+                check(healed.State.Preferences.DownloadSourcePreference == "auto" &&
+                    JsonSerializer.Deserialize(File.ReadAllBytes(Path.Combine(healedState, "preferences.json")), WireJson.Default.Preferences)!.DownloadSourcePreference == "auto",
+                    "SavePreferences keeps the download route automatic: " + (legacyRoute == "" ? "empty" : legacyRoute));
+            }
+        }
         var state = Path.Combine(temp, "auto-preferences");
         using (var engine = new LauncherEngine(profile, state))
         {

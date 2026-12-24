@@ -15,10 +15,12 @@ internal static class TransparentDownloadChecks
     private static DownloadTiming Fast => new() { Delay = (_, ct) => Task.Delay(1, ct) };
     private sealed class Handler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> action) : HttpMessageHandler
     { protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage r, CancellationToken ct) => action(r, ct); }
-    private static HttpResponseMessage Redirect(string host = "cloudcube.wuxi.cn", int generation = 1)
+    private static HttpResponseMessage Redirect(string host = "cloudcube.wuxi.cn", int generation = 1, string? provider = null)
     {
         var response = new HttpResponseMessage(HttpStatusCode.TemporaryRedirect);
-        response.Headers.Location = new($"https://{host}/generation-{generation}?signature=fixture"); return response;
+        response.Headers.Location = new($"https://{host}/generation-{generation}?signature=fixture");
+        response.Headers.Add("X-DNF90-Cloud-Provider-Used", provider ?? (CloudHostPolicy.IsBaiduHost(host) ? "baidu" : "openlist"));
+        return response;
     }
     private static byte[] Data(int length, int seed = 7) { var data = new byte[length]; new Random(seed).NextBytes(data); return data; }
     private static ContentRelease Release(byte[] data, string path = "DNF.exe") => new("fixture", "fixture", "stable", 1, new('d', 64), Root.ApiUrl, "",
@@ -100,7 +102,7 @@ internal static class TransparentDownloadChecks
         var data = Data(5 * Block); var release = Release(data); var file = release.Files[0];
         var defaults = JsonSerializer.Deserialize("{}", WireJson.Default.Preferences)!;
         check(defaults.DownloadSourcePreference == "auto" && !defaults.UseSystemProxyForCloudDownload, "legacy preferences default to auto and proxy off");
-        check(LauncherEngine.FormatUserError(new DownloadUnavailableException("请选择百度备用线路")) == "请选择百度备用线路", "download network guidance reaches UI instead of generic filesystem error");
+        check(LauncherEngine.FormatUserError(new DownloadUnavailableException("请选择备用线路")) == "请选择备用线路", "download network guidance reaches UI instead of generic filesystem error");
         var meter = new DownloadProgressMeter(null);
         meter.Observe(Block, "", countDelta: false); meter.Observe(2L * Block, "", countDelta: false); meter.Observe(2L * Block + 128, "");
         check(meter.BytesReceived == 128, "resume/cache baselines never inflate network throughput");
@@ -121,10 +123,14 @@ internal static class TransparentDownloadChecks
             using var peer = await accept;
             check(peer.Client.RemoteEndPoint is IPEndPoint { AddressFamily: AddressFamily.InterNetwork }, "connector uses supplied proxy endpoint and prefers IPv4");
         }
-        foreach (var baidu in new[] { false, true }) {
+        foreach (var route in new[] {
+            (Host: "cloudcube.wuxi.cn", Provider: "openlist", Limit: 4),
+            (Host: "cdn.baidupcs.com", Provider: "baidu", Limit: 2),
+            (Host: "cloudcube.wuxi.cn", Provider: "backup-openlist", Limit: 4),
+        }) {
             var calls = 0; var active = 0; var peak = 0; var chunks = 0;
             using var client = Client(async (r, ct) => {
-                if (Gateway(r)) { calls++; return Redirect(baidu ? "cdn.baidupcs.com" : "cloudcube.wuxi.cn"); }
+                if (Gateway(r)) { calls++; return Redirect(route.Host, provider: route.Provider); }
                 check(!r.Headers.Contains("X-DNF90-Cloud-Provider") && !r.Headers.Contains("X-DNF90-Refresh-Link"), "provider receives no negotiation or refresh headers");
                 var count = Interlocked.Increment(ref active); int previous;
                 do { previous = peak; } while (count > previous && Interlocked.CompareExchange(ref peak, count, previous) != previous);
@@ -132,7 +138,7 @@ internal static class TransparentDownloadChecks
                 finally { Interlocked.Decrement(ref active); }
             });
             var path = Partial(); await client.DownloadContent(release, file, path, null, default);
-            check(await SafeFiles.Matches(path, file.Length, file.Sha256) && calls == 1 && chunks == 5 && peak == (baidu ? 2 : 4), "one link and real chunk concurrency " + (baidu ? 2 : 4));
+            check(await SafeFiles.Matches(path, file.Length, file.Sha256) && calls == 1 && chunks == 5 && peak == route.Limit, "one link and real chunk concurrency " + route.Provider + ": " + route.Limit);
             check(!File.Exists(path + ".chunks"), "bitmap removed only after complete hash verification");
         }
         {
@@ -333,8 +339,8 @@ internal static class TransparentDownloadChecks
             try { await Task.Delay(35, ct); return genNow < 3 && index >= genNow ? new(HttpStatusCode.Forbidden) : Payload(r, bigger); }
             finally { Interlocked.Decrement(ref active[genNow]); }
         })) {
-            await client.DownloadContent(next, next.Files[0], Path.Combine(root, "switch-baidu.part"), null, default);
-            check(origins == 3 && peaks[1] == 4 && peaks[2] == 4 && peaks[3] == 2, "switching resolved host to Baidu lowers real in-flight chunk limit to two");
+            await client.DownloadContent(next, next.Files[0], Path.Combine(root, "switch-backup.part"), null, default);
+            check(origins == 3 && peaks[1] == 4 && peaks[2] == 4 && peaks[3] == 2, "switching resolved backup host lowers real in-flight chunk limit to two");
         }
         var plain = Data(2 * Block, 13);
         using var compressed = new MemoryStream();
@@ -389,17 +395,66 @@ internal static class TransparentDownloadChecks
         })) {
             var error = await Fails(() => client.DownloadContent(first, first.Files[0], Path.Combine(root, "baidu-connect.part"), null, cancel.Token));
             check(error is OperationCanceledException && connectionFailures == 2 && failedSummary?.Retries == 2,
-                "Baidu connection failure fixture stops after two retries without response headers");
+                "backup connection failure fixture stops after two retries without response headers");
             check(failedSummary?.ProviderSlot == "backup" && failedSummary.ProviderHost == "cdn.baidupcs.com",
-                "Baidu connection failures retain provider slot and host in download summary");
-            check(baiduSession.Select("auto", second.Files[0].Sha256, second.Files[0].Length) == "auto",
-                "two Baidu connection failures do not make later files sticky backup");
+                "backup connection failures retain provider slot and host in download summary");
+            check(baiduSession.Select("auto", second.Files[0].Sha256, second.Files[0].Length) == "primary",
+                "two backup failures automatically switch later files back to primary");
         }
-        var manualCalls = 0;
-        using (var client = Client((r, _) => { manualCalls++; return Ready(new(HttpStatusCode.ServiceUnavailable)); }, new() { SourcePreference = "backup" })) {
-            var error = await Fails(() => client.DownloadContent(first, first.Files[0], Path.Combine(root, "manual.part"), null, default));
-            check(manualCalls == 1 && error.Message.Contains("百度备用线路"), "manual backup unavailable reports clear bounded error without fallback");
+        var unavailableCalls = new List<string>();
+        var unavailableSession = new DownloadSession(); unavailableSession.SwitchAutomaticRoute();
+        using (var client = Client((r, _) => {
+            if (Gateway(r)) {
+                var preference = r.Headers.GetValues("X-DNF90-Cloud-Provider").Single(); unavailableCalls.Add(preference);
+                return preference == "backup" ? Ready(new(HttpStatusCode.ServiceUnavailable)) : Ready(Redirect());
+            }
+            return Ready(Payload(r, small));
+        }, session: unavailableSession)) {
+            await client.DownloadContent(first, first.Files[0], Path.Combine(root, "symmetric-unavailable.part"), null, default);
+            check(unavailableCalls.SequenceEqual(new[] { "backup", "primary" }), "a single-side 503 marks that file unavailable and immediately falls back to the other side");
         }
+        var bothUnavailableCalls = new List<string>(); var bothUnavailableDelays = new List<TimeSpan>();
+        var bothUnavailableSession = new DownloadSession(); bothUnavailableSession.SwitchAutomaticRoute();
+        using (var client = Client((r, _) => {
+            if (Gateway(r)) {
+                var preference = r.Headers.GetValues("X-DNF90-Cloud-Provider").Single(); bothUnavailableCalls.Add(preference);
+                if (preference is "backup" or "primary") {
+                    var response = new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                    response.Headers.RetryAfter = new(TimeSpan.FromSeconds(3)); return Ready(response);
+                }
+                return Ready(Redirect());
+            }
+            return Ready(Payload(r, small));
+        }, session: bothUnavailableSession, timing: new() { Delay = (delay, _) => { bothUnavailableDelays.Add(delay); return Task.CompletedTask; } })) {
+            await client.DownloadContent(first, first.Files[0], Path.Combine(root, "both-unavailable.part"), null, default);
+            check(bothUnavailableCalls.SequenceEqual(new[] { "backup", "primary", "auto" }) && bothUnavailableDelays.Any(d => d >= TimeSpan.FromSeconds(3)),
+                "both gateway sides unavailable fall back to auto and honor Retry-After");
+        }
+        foreach (var route in new[] {
+            (Host: "cdn.baidupcs.com", Header: "openlist", Slot: "primary", Channel: "主线路"),
+            (Host: "cloudcube.wuxi.cn", Header: "backup-openlist", Slot: "backup", Channel: "备用线路"),
+            (Host: "cloudcube.wuxi.cn", Header: "r2", Slot: "primary", Channel: "主线路"),
+        })
+        {
+            DownloadSummary? summary = null; var channels = new List<string>();
+            using var client = Client((r, _) => Gateway(r)
+                ? Ready(Redirect(route.Host, provider: route.Header))
+                : Ready(Payload(r, small)), new() { Summary = value => summary = value, Progress = value => channels.Add(value.Channel) });
+            await client.DownloadContent(first, first.Files[0], Path.Combine(root, "provider-header-" + route.Header + "-" + route.Slot + ".part"), null, default);
+            check(summary?.ProviderSlot == route.Slot && channels.Contains(route.Channel), "provider response header selects accurate route slot and channel label: " + route.Header);
+        }
+        DownloadSummary? multiHeaderSummary = null;
+        using (var client = Client((r, _) => {
+            if (!Gateway(r)) return Ready(Payload(r, small));
+            var response = Redirect("cloudcube.wuxi.cn", provider: "openlist");
+            response.Headers.Add("X-DNF90-Cloud-Provider-Used", "r2"); return Ready(response);
+        }, new() { Summary = value => multiHeaderSummary = value }))
+            await client.DownloadContent(first, first.Files[0], Path.Combine(root, "provider-header-multi.part"), null, default);
+        check(multiHeaderSummary?.ProviderSlot == "primary", "multiple provider headers fall back without rejecting the download");
+        DownloadSummary? directSummary = null;
+        using (var client = Client((r, _) => Ready(Payload(r, small)), new() { Summary = value => directSummary = value }))
+            await client.DownloadContent(first, first.Files[0], Path.Combine(root, "direct-summary.part"), null, default);
+        check(directSummary?.ProviderSlot == "direct" && directSummary.ProviderHost == "", "source-origin 200 resets provider slot to direct");
         var gatewayCalls = 0; var cloudCalls = 0;
         using (var client = new LauncherBundleDownloader(Root, new Handler((r, _) => {
             gatewayCalls++; check(Gateway(r) && r.Headers.Contains("X-DNF90-Refresh-Link"), "resume first hop forces link refresh on gateway only"); return Ready(Redirect());
@@ -410,7 +465,7 @@ internal static class TransparentDownloadChecks
             check(gatewayCalls == 1 && cloudCalls == 1, "separate gateway/cloud clients selected by hop");
         }
         var huge = Data(9 * Block, 9); var release = Release(huge); var generation = 0;
-        var active = new int[4]; var peaks = new int[4]; var delays = new List<TimeSpan>();
+        var active = new int[4]; var peaks = new int[4]; var delays = new List<TimeSpan>(); var throttledSession = new DownloadSession();
         using (var client = Client(async (r, ct) => {
             if (Gateway(r)) return Redirect(generation: ++generation);
             var gen = generation; var index = r.Headers.Range!.Ranges.Single().From!.Value / Block;
@@ -421,9 +476,10 @@ internal static class TransparentDownloadChecks
                 if (gen < 3 && index >= gen) { var response = new HttpResponseMessage(gen == 1 ? HttpStatusCode.TooManyRequests : HttpStatusCode.ServiceUnavailable); response.Headers.RetryAfter = new(TimeSpan.FromSeconds(3)); return response; }
                 return Payload(r, huge);
             } finally { Interlocked.Decrement(ref active[gen]); }
-        }, timing: new() { Delay = (delay, _) => { delays.Add(delay); return Task.CompletedTask; } })) {
+        }, timing: new() { Delay = (delay, _) => { delays.Add(delay); return Task.CompletedTask; } }, session: throttledSession)) {
             var path = Path.Combine(root, "throttled.part"); await client.DownloadContent(release, release.Files[0], path, null, default);
             check(generation == 3 && peaks[1] == 4 && peaks[2] == 2 && peaks[3] == 1 && delays.All(d => d >= TimeSpan.FromSeconds(3)), "429/503 reduce actual concurrency 4 to 2 to 1 and honor Retry-After");
+            check(throttledSession.Select("primary", release.Files[0].Sha256, release.Files[0].Length) == "primary", "CDN 503 honors Retry-After without blacklisting the provider side");
         }
     }
     private static async Task Queue(string root, Action<bool, string> check)

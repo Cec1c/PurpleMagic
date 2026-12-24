@@ -190,8 +190,8 @@ class _PreviewHomeState extends State<PreviewHome> {
     if (await model.beginUpdate() && mounted) await windowAction('close');
   }
 
-  Future<void> _useBackupDownload() async {
-    if (await model.useBackupDownload() && mounted) await windowAction('close');
+  Future<void> _switchDownloadRoute() async {
+    if (await model.switchDownloadRoute() && mounted) await windowAction('close');
   }
 
   Future<void> _setAutoUpdate(bool enabled) async {
@@ -985,12 +985,11 @@ class _PreviewHomeState extends State<PreviewHome> {
               ),
             if (model.updatesEnabled &&
                 (model.hasUpdate || model.hasLauncherUpdate) &&
-                model.downloadSourcePreference != 'backup' &&
                 (model.phase == UpdatePhase.paused ||
                     model.phase == UpdatePhase.error ||
                     model.phase == UpdatePhase.downloading &&
                         model.downloadBytesPerSec < 65536))
-              _link('切换备用源', _useBackupDownload, key: 'backup-download'),
+              _link('切换线路重试', _switchDownloadRoute, key: 'switch-download-route'),
           ],
         ),
         const SizedBox(height: 9),
@@ -1451,30 +1450,20 @@ class _PreviewHomeState extends State<PreviewHome> {
                     ),
                     if (model.updatesEnabled) ...[
                       const SizedBox(height: 12),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: [
-                          for (final entry in const {
-                            'auto': '自动',
-                            'primary': '天翼优先',
-                            'backup': '百度备用',
-                          }.entries)
-                            ChoiceChip(
-                              key: Key('download-source-${entry.key}'),
-                              label: Text(
-                                entry.value,
-                                style: const TextStyle(fontSize: 12),
-                              ),
-                              selected:
-                                  model.downloadSourcePreference == entry.key,
-                              onSelected: model.busy || !model.connected
-                                  ? null
-                                  : (_) => model.preferences(
-                                      downloadSource: entry.key,
-                                    ),
-                            ),
-                        ],
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0x1cc8bddb),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Text(
+                          '自动选优（慢速或异常自动切换可用线路）',
+                          style: TextStyle(fontSize: 12),
+                        ),
                       ),
                       SwitchListTile(
                         key: const Key('cloud-download-proxy'),

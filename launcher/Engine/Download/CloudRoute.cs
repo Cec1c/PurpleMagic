@@ -18,7 +18,9 @@ internal sealed class CloudRoute(Uri entry, HttpClient gateway, HttpClient cloud
     internal string Preference { get; set; } = preference;
     internal string Host { get; private set; } = "";
     internal string Channel { get; private set; } = "";
-    internal bool IsBaidu => CloudHostPolicy.IsBaiduHost(Host);
+    internal string ProviderSlot { get; private set; } = "direct";
+    internal string ActiveSlot => ProviderSlot is "primary" or "backup" ? ProviderSlot :
+        Preference is "primary" or "backup" ? Preference : "direct";
     internal int Generation => generation;
     internal void Refresh(int failedGeneration, bool provider)
     {
@@ -54,26 +56,47 @@ internal sealed class CloudRoute(Uri entry, HttpClient gateway, HttpClient cloud
                         if (hop >= 4 || response.Headers.Location is not { } location || !Uri.TryCreate(current, location, out var next))
                             throw new InvalidDataException("下载跳转无效或超过限制。");
                         requireProvider(next);
-                        Host = next.IdnHost; Channel = IsBaidu ? "百度备用" : "天翼直链";
+                        if (!provider) ProviderSlot = ProviderSlotFrom(response, next);
+                        Host = next.IdnHost; Channel = ProviderSlot == "backup" ? "备用线路" : "主线路";
                         current = next; provider = true; continue;
                     }
                 }
-                if (provider) { resolved = current; Host = current.IdnHost; Channel = IsBaidu ? "百度备用" : "天翼直链"; }
+                if (provider) { resolved = current; Host = current.IdnHost; Channel = ProviderSlot == "backup" ? "备用线路" : "主线路"; }
                 if (cloudOnly && !provider && response.StatusCode is HttpStatusCode.OK or HttpStatusCode.PartialContent) {
                     response.Dispose(); throw new TransferFailure(false);
                 }
                 if (response.StatusCode is not (HttpStatusCode.OK or HttpStatusCode.PartialContent)) {
+                    var unavailableSlot = !provider && response.StatusCode == HttpStatusCode.ServiceUnavailable &&
+                        (Preference is "primary" or "backup") ? Preference : null;
                     using (response) throw new TransferFailure(provider,
                         DownloadTiming.RetryAfter(response.Headers.RetryAfter, DateTimeOffset.UtcNow),
                         throttled: response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable,
-                        backupUnavailable: !provider && Preference == "backup" && response.StatusCode == HttpStatusCode.ServiceUnavailable);
+                        unavailableSlot: unavailableSlot is "primary" or "backup" ? unavailableSlot : null);
                 }
-                if (!provider) { Host = ""; Channel = "源站直连"; }
+                if (!provider) { ProviderSlot = "direct"; Host = ""; Channel = "源站直连"; }
                 return new(response, provider);
             }
         } catch (InvalidDataException) { throw; }
         catch (TransferFailure) { throw; }
         catch (Exception error) when (error is IOException or HttpRequestException) { throw new TransferFailure(provider); }
+    }
+
+    private string ProviderSlotFrom(HttpResponseMessage response, Uri next)
+    {
+        if (response.Headers.TryGetValues("X-DNF90-Cloud-Provider-Used", out var values))
+        {
+            var headers = values.ToArray();
+            if (headers.Length == 1)
+            {
+                switch (headers[0].Trim().ToLowerInvariant())
+                {
+                    case "openlist": return "primary";
+                    case "backup-openlist":
+                    case "baidu": return "backup";
+                }
+            }
+        }
+        return CloudHostPolicy.IsBaiduHost(next.IdnHost) || Preference == "backup" ? "backup" : "primary";
     }
     internal static void Validate(HttpResponseMessage response, long offset, long end, long size)
     {

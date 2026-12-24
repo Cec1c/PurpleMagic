@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using ServerS5A3;
 
 namespace Dnf90.Launcher;
 
@@ -15,7 +16,7 @@ internal sealed class CloudTransfer(HttpClient gateway, HttpClient cloud, Action
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         deadline.CancelAfter(timing.Budget);
         var token = deadline.Token;
-        var clock = Stopwatch.StartNew(); var failures = 0; var slowSwitches = 0; var primaryFailures = 0;
+        var clock = Stopwatch.StartNew(); var failures = 0; var slowSwitches = 0;
         var retries = 0; var concurrency = 4; var chunked = false; var status = "failed";
         var route = new CloudRoute(entry, gateway, cloud, requireProvider, cloudOnly,
             session.Select(options.SourcePreference, hash, size), idleTimeout, options.ForceInitialRefresh);
@@ -27,7 +28,7 @@ internal sealed class CloudTransfer(HttpClient gateway, HttpClient cloud, Action
             // Preserve the facade callback's per-write/cancellation contract. UI throttling is separate.
             if (!baseline || count > 0) byteProgress?.Invoke(count);
         }
-        void Recovered() { Interlocked.Exchange(ref failures, 0); Interlocked.Exchange(ref slowSwitches, 0); Interlocked.Exchange(ref primaryFailures, 0); }
+        void Recovered() { Interlocked.Exchange(ref failures, 0); Interlocked.Exchange(ref slowSwitches, 0); }
         try {
             token.ThrowIfCancellationRequested();
             map = ChunkMap.Load(partial, hash, size);
@@ -53,7 +54,7 @@ internal sealed class CloudTransfer(HttpClient gateway, HttpClient cloud, Action
                         map ??= new ChunkMap(partial, hash, size, []);
                         chunked = true;
                         try {
-                            await ChunkedRangeTransfer.Run(map, route, response, first, Math.Min(concurrency, route.IsBaidu ? 2 : 4),
+                            await ChunkedRangeTransfer.Run(map, route, response, first, Math.Min(concurrency, CloudHostPolicy.IsBaiduHost(route.Host) ? 2 : 4),
                                 monitor, bytes => Report(bytes), monitor.Token);
                         } catch (RangeUnsupported) {
                             // Run has cancelled/joined every writer and closed the handle before we truncate.
@@ -80,31 +81,33 @@ internal sealed class CloudTransfer(HttpClient gateway, HttpClient cloud, Action
                     if (advanced >= 256 * 1024) Interlocked.Exchange(ref failures, 0); else Interlocked.Increment(ref failures);
                     if (failure.Slow) Interlocked.Increment(ref slowSwitches);
                     retries++;
-                    if (failure.BackupUnavailable) {
-                        if (options.SourcePreference == "backup") throw new DownloadUnavailableException("当前服务器未启用此文件的百度备用线路，请切回自动或天翼线路。");
-                        session.BackupUnavailable(hash, size);
-                    } else if (failure.Provider && !route.IsBaidu && Interlocked.Increment(ref primaryFailures) >= 2 && options.SourcePreference == "auto") {
-                        session.PreferBackup();
-                    }
+                    if (failure.UnavailableSlot is { } unavailableSlot) session.MarkUnavailable(hash, size, unavailableSlot);
+                    else session.NoteFailure(route.ActiveSlot);
                     if (failure.Throttled) concurrency = Math.Max(1, concurrency / 2);
                     if (Volatile.Read(ref failures) >= 6 || Volatile.Read(ref slowSwitches) >= 6 || attempt == 19) throw Unavailable(failure.Provider);
+                    var previousPreference = route.Preference;
                     route.Preference = session.Select(options.SourcePreference, hash, size);
                     // Sole refresh owner: all same-generation failed blocks have already been joined.
                     route.Refresh(generation, failure.Provider);
-                    var pause = DownloadTiming.RetryDelay(failure.RetryAfter, Volatile.Read(ref failures), Random.Shared.NextDouble());
+                    var switchedUnavailableRoute = failure.UnavailableSlot is not null &&
+                        (route.Preference is "primary" or "backup") && route.Preference != previousPreference;
+                    var pause = switchedUnavailableRoute
+                        ? TimeSpan.Zero
+                        : DownloadTiming.RetryDelay(failure.RetryAfter, Volatile.Read(ref failures), Random.Shared.NextDouble());
                     if (pause > TimeSpan.FromSeconds(120) || pause >= timing.Budget - clock.Elapsed) throw Unavailable(failure.Provider);
                     await timing.Delay(pause, token);
                 }
             }
         } catch (OperationCanceledException) { status = cancel.IsCancellationRequested ? "cancelled" : "timeout"; throw; }
         finally {
-            options.Summary?.Invoke(new(file, route.Host == "" ? "direct" : route.IsBaidu ? "backup" : "primary", route.Host,
+            options.Summary?.Invoke(new(file, route.Channel == "源站直连" ? "direct" : route.Host == "" ? route.ActiveSlot : route.ProviderSlot, route.Host,
                 chunked, (long)(meter.BytesReceived / Math.Max(.001, clock.Elapsed.TotalSeconds) / 1024), slowSwitches, retries, status));
         }
         long Length() => File.Exists(partial) ? new FileInfo(partial).Length : 0;
         void Verified()
         {
             SafeFiles.NoLinks(partial + ".chunks"); File.Delete(partial + ".chunks");
+            session.NoteSuccess(route.ProviderSlot);
             status = "complete"; Report(size, true);
         }
         async Task Single(CloudResponse response, long offset)

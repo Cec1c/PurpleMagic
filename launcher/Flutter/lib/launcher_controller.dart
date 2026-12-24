@@ -347,8 +347,9 @@ class LauncherController extends ChangeNotifier {
     account = prefs['account'] as String? ?? '';
     rememberAccount = prefs['rememberAccount'] != false;
     autoUpdate = prefs['autoCheck'] != false;
-    downloadSourcePreference =
-        prefs['downloadSourcePreference'] as String? ?? 'auto';
+    // The route choice is automatic and any legacy value is healed by the
+    // launcher core before it reaches the UI.
+    downloadSourcePreference = 'auto';
     useSystemProxyForCloudDownload =
         prefs['useSystemProxyForCloudDownload'] == true;
     reducedEffects = prefs['reducedEffects'] == true;
@@ -430,10 +431,10 @@ class LauncherController extends ChangeNotifier {
     }
   }
 
-  Future<bool> useBackupDownload() async {
+  Future<bool> switchDownloadRoute() async {
     try {
       final previous = _lastDownload;
-      await client.call('backupDownload');
+      await client.call('switchDownloadRoute');
       await previous;
       return await beginUpdate();
     } catch (error) {
@@ -444,6 +445,8 @@ class LauncherController extends ChangeNotifier {
       return false;
     }
   }
+
+  Future<bool> useBackupDownload() => switchDownloadRoute();
 
   String get transferDetails => [
     if (downloadBytesPerSec > 0)
@@ -479,7 +482,7 @@ class LauncherController extends ChangeNotifier {
       'rememberAccount': remember ?? rememberAccount,
       'autoCheck': check ?? autoUpdate,
       'reducedEffects': effects ?? reducedEffects,
-      'downloadSourcePreference': downloadSource ?? downloadSourcePreference,
+      'downloadSourcePreference': 'auto',
       'useSystemProxyForCloudDownload':
           cloudProxy ?? useSystemProxyForCloudDownload,
       'antiCheatConsentVersion': antiCheatConsent ?? antiCheatConsentVersion,
