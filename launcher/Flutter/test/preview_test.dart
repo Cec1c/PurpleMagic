@@ -112,7 +112,7 @@ void main() {
   );
 
   testWidgets(
-    'download source and proxy settings persist with unrelated preferences',
+    'automatic route guidance and proxy settings persist with unrelated preferences',
     (tester) async {
       final core = FakeCore();
       final model = LauncherController(client: core);
@@ -121,25 +121,28 @@ void main() {
       expect(model.useSystemProxyForCloudDownload, false);
       await tester.tap(find.byKey(const Key('settings')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('download-source-backup')));
-      await tester.pumpAndSettle();
+      expect(
+        find.text('自动选优（慢速或异常自动切换可用线路）'),
+        findsOneWidget,
+      );
+      expect(find.byType(ChoiceChip), findsNothing);
       await tester.tap(find.byKey(const Key('cloud-download-proxy')));
       await tester.pumpAndSettle();
       await model.save(effects: true);
       expect(
         (core.state['preferences'] as Map)['downloadSourcePreference'],
-        'backup',
+        'auto',
       );
       expect(
         (core.state['preferences'] as Map)['useSystemProxyForCloudDownload'],
         true,
       );
-      expect(model.downloadSourcePreference, 'backup');
+      expect(model.downloadSourcePreference, 'auto');
       await screenshot(tester, 'transparent-download-settings');
     },
   );
 
-  testWidgets('backup action waits for cancelled operation before continuing', (
+  testWidgets('temporary route switch waits for cancelled operation before continuing', (
     tester,
   ) async {
     final core = FakeCore();
@@ -149,10 +152,10 @@ void main() {
     core.emit();
     final updating = model.beginUpdate();
     await tester.pump();
-    final switching = model.useBackupDownload();
+    final switching = model.switchDownloadRoute();
     await tester.pump();
     expect(core.calls.where((c) => c == 'update').length, 2);
-    expect(model.downloadSourcePreference, 'backup');
+    expect(model.downloadSourcePreference, 'auto');
     core.finishUpdate();
     await updating;
     await switching;
@@ -693,9 +696,9 @@ void main() {
       ),
     );
     await start(tester, controller: LauncherController(client: fake));
-    await tester.tap(find.byKey(const Key('backup-download')));
+    await tester.tap(find.byKey(const Key('switch-download-route')));
     await tester.pumpAndSettle();
-    expect(fake.calls, ['initialize', 'backupDownload', 'updateLauncher']);
+    expect(fake.calls, ['initialize', 'switchDownloadRoute', 'updateLauncher']);
     expect(fake.launcherArguments, {'uiPid': pid});
     expect(actions, ['close']);
   });
@@ -1123,9 +1126,10 @@ class FakeCore extends CoreClient {
             'backupPath': r'C:\Fixture\DNF\DNF.cfg.fixture.bak',
           },
         };
+      case 'switchDownloadRoute':
       case 'backupDownload':
         state['phase'] = 'paused';
-        (state['preferences'] as Map)['downloadSourcePreference'] = 'backup';
+        (state['preferences'] as Map)['downloadSourcePreference'] = 'auto';
         updating?.complete({'ok': true});
         updating = null;
         emit();

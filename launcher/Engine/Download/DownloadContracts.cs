@@ -24,22 +24,73 @@ internal sealed record DownloadSummary(string File, string ProviderSlot, string 
 // One launcher lifetime, never persisted. A missing backup object does not disable other blobs.
 internal sealed class DownloadSession
 {
-    private int preferBackup;
-    private readonly ConcurrentDictionary<(string, long), byte> unavailable = new();
-    internal string Select(string preference, string hash, long size) => preference != "auto" ? preference :
-        unavailable.ContainsKey((hash.ToLowerInvariant(), size)) ? "primary" : Volatile.Read(ref preferBackup) != 0 ? "backup" : "auto";
-    internal void PreferBackup() => Interlocked.Exchange(ref preferBackup, 1);
-    internal void BackupUnavailable(string hash, long size) => unavailable.TryAdd((hash.ToLowerInvariant(), size), 0);
+    private readonly object routeGate = new();
+    private string automaticSlot = "auto";
+    private readonly Dictionary<string, int> failures = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<(string Hash, long Size, string Slot), byte> unavailable = new();
+
+    internal string Select(string preference, string hash, long size)
+    {
+        var key = hash.ToLowerInvariant();
+        lock (routeGate)
+        {
+            var slot = preference is "primary" or "backup" ? preference : automaticSlot;
+            if (slot is "primary" or "backup" && unavailable.ContainsKey((key, size, slot)))
+            {
+                var other = Other(slot);
+                slot = unavailable.ContainsKey((key, size, other)) ? "auto" : other;
+            }
+            return slot;
+        }
+    }
+
+    internal string SwitchAutomaticRoute()
+    {
+        lock (routeGate)
+        {
+            automaticSlot = automaticSlot == "backup" ? "primary" : "backup";
+            failures[automaticSlot] = 0;
+            return automaticSlot;
+        }
+    }
+
+    internal void NoteFailure(string slot)
+    {
+        if (slot is not ("primary" or "backup")) return;
+        lock (routeGate)
+        {
+            var count = failures.TryGetValue(slot, out var previous) ? previous + 1 : 1;
+            failures[slot] = count;
+            if (count >= 2)
+            {
+                automaticSlot = Other(slot);
+                failures[slot] = 0;
+            }
+        }
+    }
+
+    internal void NoteSuccess(string slot)
+    {
+        if (slot is not ("primary" or "backup")) return;
+        lock (routeGate) failures[slot] = 0;
+    }
+
+    internal void MarkUnavailable(string hash, long size, string slot)
+    {
+        if (slot is "primary" or "backup") unavailable.TryAdd((hash.ToLowerInvariant(), size, slot), 0);
+    }
+
+    private static string Other(string slot) => slot == "backup" ? "primary" : "backup";
 }
 
 internal sealed class TransferFailure(bool provider, TimeSpan? retryAfter = null, bool slow = false, bool throttled = false,
-    bool backupUnavailable = false) : IOException
+    string? unavailableSlot = null) : IOException
 {
     internal bool Provider { get; } = provider;
     internal TimeSpan? RetryAfter { get; } = retryAfter;
     internal bool Slow { get; } = slow;
     internal bool Throttled { get; } = throttled;
-    internal bool BackupUnavailable { get; } = backupUnavailable;
+    internal string? UnavailableSlot { get; } = unavailableSlot;
 }
 internal sealed class DownloadUnavailableException(string message) : IOException(message);
 

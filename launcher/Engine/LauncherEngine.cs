@@ -69,6 +69,12 @@ public sealed class LauncherEngine : IDisposable
         var file = Path.Combine(stateRoot, "preferences.json");
         if (!File.Exists(file) && !root.ClientSpec.IsS5A9) preferences = LegacyPreferencesMigration.Import(paths, file, LauncherBuild.Flavor, legacyAppDataRoot);
         if (File.Exists(file)) preferences = JsonSerializer.Deserialize(File.ReadAllBytes(file), WireJson.Default.Preferences) ?? new();
+        var normalizedDownloadPreference = NormalizeDownloadSourcePreference(preferences);
+        if (normalizedDownloadPreference != preferences)
+        {
+            preferences = normalizedDownloadPreference;
+            SafeFiles.Atomic(file, JsonSerializer.SerializeToUtf8Bytes(preferences, WireJson.Default.Preferences));
+        }
         if (preferences.Diagnostics is { Enabled: true, HasConsent: false, ConsentVersion: > 0 } legacy) {
             preferences = preferences with { Diagnostics = legacy with { Enabled = false } };
             SafeFiles.Atomic(file, JsonSerializer.SerializeToUtf8Bytes(preferences, WireJson.Default.Preferences));
@@ -128,8 +134,12 @@ public sealed class LauncherEngine : IDisposable
         downloadBytesPerSec = progress.BytesPerSecond; activeDownloadChannel = progress.Channel;
         Emit("downloading", message ?? "正在下载 " + progress.File, progress.Bytes, total);
     }
+    private static Preferences NormalizeDownloadSourcePreference(Preferences value) =>
+        value.DownloadSourcePreference == "auto" ? value : value with { DownloadSourcePreference = "auto" };
+
     // Pause first, then join the active operation before changing options or releasing its transaction.
-    public async Task UseBackupDownload()
+    public Task UseBackupDownload() => SwitchDownloadRoute();
+    public async Task SwitchDownloadRoute()
     {
         var phase = State.Phase;
         if (phase is not ("downloading" or "paused" or "error") || !State.HasUpdate && !State.HasLauncherUpdate)
@@ -137,9 +147,8 @@ public sealed class LauncherEngine : IDisposable
         Pause();
         await operation.WaitAsync();
         try {
-            preferences = preferences with { DownloadSourcePreference = "backup" };
-            SafeFiles.Atomic(Path.Combine(stateRoot, "preferences.json"), JsonSerializer.SerializeToUtf8Bytes(preferences, WireJson.Default.Preferences));
-            Emit(plan.Length > 0 ? "paused" : "ready", "已切换百度备用线路，可继续下载。", State.Downloaded, State.Total);
+            var slot = downloadSession.SwitchAutomaticRoute();
+            Emit(plan.Length > 0 ? "paused" : "ready", slot == "backup" ? "已临时切换到备用线路，正在重试。" : "已临时切换到主线路，正在重试。", State.Downloaded, State.Total);
         } finally { operation.Release(); }
     }
     internal static bool SupportsContent(PlayerProfile profile) =>
@@ -233,6 +242,7 @@ public sealed class LauncherEngine : IDisposable
         if (!await operation.WaitAsync(0)) throw new InvalidOperationException("当前操作完成后再修改设置。");
         try
         {
+            value = NormalizeDownloadSourcePreference(value);
             new DownloadEngineOptions { SourcePreference = value.DownloadSourcePreference }.Validate();
             if (value.Diagnostics?.ProblemType is not (null or "auto" or "quests" or "interaction" or "connection" or "performance")) throw new InvalidDataException("诊断问题类型无效。");
             if (value.Diagnostics is { AttachCrashDebugger: true, HasConsent: false }) throw new InvalidOperationException("请先阅读并同意闪退抓栈说明。");
