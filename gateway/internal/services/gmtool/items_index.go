@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -358,13 +359,16 @@ func (ix *itemIndex) build(ctx context.Context) error {
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 
-	entries := make([]itemEntry, 0, len(ids))
-	for _, id := range ids {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		entry := refs[id]
-		parseItemEntry(source, &entry)
+	entries := make([]itemEntry, len(ids))
+	for i, id := range ids {
+		entries[i] = refs[id]
+	}
+	if err := parseItemBatch(ctx, source, entries); err != nil {
+		return err
+	}
+	parsed := entries
+	entries = entries[:0]
+	for _, entry := range parsed {
 		if strings.TrimSpace(entry.Name) == "" {
 			// 没有名字的条目对发放页没有意义，且会让搜索出现空白行。
 			continue
@@ -457,6 +461,57 @@ func collectItemRefs(source dnfpvf.Source, listPath, kind string, out map[uint32
 	return nil
 }
 
+type chunkTextSource interface {
+	WalkTextsByChunk(context.Context, []string, func(int, string, error)) error
+}
+
+// Keep output in ID order while the disk reader visits each chunk once.
+func parseItemBatch(ctx context.Context, source dnfpvf.Source, entries []itemEntry) error {
+	reader, ok := source.(chunkTextSource)
+	if !ok {
+		for i := range entries {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			parseItemEntry(source, &entries[i])
+		}
+		return nil
+	}
+	paths := make([]string, len(entries))
+	for i := range entries {
+		paths[i] = entries[i].documentPath()
+	}
+	type job struct {
+		i    int
+		text string
+	}
+	jobs := make(chan job, 16)
+	var workers sync.WaitGroup
+	for range min(4, runtime.GOMAXPROCS(0)) {
+		workers.Go(func() {
+			for j := range jobs {
+				parseItemText(paths[j.i], j.text, &entries[j.i])
+			}
+		})
+	}
+	err := reader.WalkTextsByChunk(ctx, paths, func(i int, text string, err error) {
+		if err != nil {
+			entries[i].Invalid = true
+			return
+		}
+		select {
+		case jobs <- job{i, text}:
+		case <-ctx.Done():
+		}
+	})
+	close(jobs)
+	workers.Wait()
+	if err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
 func parseItemEntry(source dnfpvf.Source, entry *itemEntry) {
 	if source == nil || entry == nil {
 		return
@@ -467,6 +522,10 @@ func parseItemEntry(source dnfpvf.Source, entry *itemEntry) {
 		entry.Invalid = true
 		return
 	}
+	parseItemText(path, text, entry)
+}
+
+func parseItemText(path, text string, entry *itemEntry) {
 	document, err := dnfpvf.Parse(path, text)
 	if err != nil {
 		entry.Invalid = true

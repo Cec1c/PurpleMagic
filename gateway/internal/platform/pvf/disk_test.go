@@ -339,3 +339,38 @@ func TestRealDiskTextParity(t *testing.T) {
 	}
 	t.Logf("%d distributed real-file samples match; cache %+v", count, stats)
 }
+
+func TestWalkTextsByChunk(t *testing.T) {
+	for _, protected := range []bool{false, true} {
+		path, idx, digest, ref := diskFixture(t, protected)
+		d, err := OpenDisk(path, idx, digest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer d.Close()
+		paths := []string{"dir/test.ani", "missing", "DIR/TEST.ANI"}
+		for _, f := range ref.files {
+			paths = append(paths, f.ArchivePath)
+		}
+		want := make([]string, len(paths))
+		errs := make([]error, len(paths))
+		for i, path := range paths {
+			want[i], errs[i] = d.ReadText(path)
+		}
+		seen := make(map[int]bool)
+		err = d.WalkTextsByChunk(t.Context(), paths, func(i int, text string, err error) {
+			if seen[i] || text != want[i] || !errors.Is(err, errs[i]) {
+				t.Errorf("unexpected result at %d: %v", i, err)
+			}
+			seen[i] = true
+		})
+		if err != nil || len(seen) != len(paths) {
+			t.Fatalf("visited %d: %v", len(seen), err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := d.WalkTextsByChunk(ctx, paths, nil); !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	}
+}

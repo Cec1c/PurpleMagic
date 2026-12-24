@@ -436,10 +436,10 @@ func (d *DiskArchive) ReadText(value string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if item.dataOffset < 0 || item.dataSize < 0 || item.dataOffset > len(chunk) || item.dataSize > len(chunk)-item.dataOffset {
-		return "", ErrInvalidArchive
+	text, err := d.decodeItem(item, chunk)
+	if err != nil {
+		return "", err
 	}
-	text := d.core.decodeText(item.dataType, chunk[item.dataOffset:item.dataOffset+item.dataSize])
 	// Builder strings and io.ReadAll buffers can have excess backing capacity.
 	// Clone cached text and account for chunk capacity to bound retained bytes.
 	text = strings.Clone(text)
@@ -514,4 +514,67 @@ func (d *DiskArchive) Close() error {
 	d.texts = newBoundedCache[string, string](diskTextBudget)
 	d.directory = newBoundedCache[int64, []byte](diskDirectoryBudget)
 	return err
+}
+
+// WalkTextsByChunk streams an offline batch in archive order. The callback
+// receives the original position and must not reenter the archive while locked.
+func (d *DiskArchive) WalkTextsByChunk(ctx context.Context, paths []string, visit func(int, string, error)) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.core == nil {
+		return ErrDiskClosed
+	}
+	type request struct {
+		pos  int
+		item fileItem
+	}
+	groups := make(map[int][]request)
+	for i, path := range paths {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		key := pathKey(path)
+		rec, err := d.record(key)
+		if err != nil {
+			visit(i, "", err)
+			continue
+		}
+		item := recordItem(rec)
+		actual := joinArchivePath(d.core.resolveString(item.pathOffset), d.core.resolveString(item.nameOffset))
+		if pathKey(actual) != key || item.chunkIndex < 0 || item.chunkIndex >= len(d.core.groups) {
+			visit(i, "", ErrInvalidArchive)
+			continue
+		}
+		groups[item.chunkIndex] = append(groups[item.chunkIndex], request{i, item})
+	}
+	for idx := range d.core.groups {
+		group := groups[idx]
+		if len(group) == 0 {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		chunk, err := d.chunk(idx)
+		for _, r := range group {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if err != nil {
+				visit(r.pos, "", err)
+				continue
+			}
+			text, e := d.decodeItem(r.item, chunk)
+			visit(r.pos, text, e)
+		}
+	}
+	return nil
+}
+
+func (d *DiskArchive) decodeItem(item fileItem, chunk []byte) (string, error) {
+	if item.dataOffset < 0 || item.dataSize < 0 || item.dataOffset > len(chunk) || item.dataSize > len(chunk)-item.dataOffset {
+		return "", ErrInvalidArchive
+	}
+	text := d.core.decodeText(item.dataType, chunk[item.dataOffset:item.dataOffset+item.dataSize])
+	return text, nil
 }
