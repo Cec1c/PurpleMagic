@@ -234,6 +234,13 @@ func TestExternalCapabilitiesIncludesPVFChecksumAndSWRCache(t *testing.T) {
 	if recCap.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("capabilities Cache-Control = %q, want no-store", recCap.Header().Get("Cache-Control"))
 	}
+	// Capabilities is a read-only SWR route too. The second request must use
+	// the warm snapshot while still receiving this session's CSRF projection.
+	recCapWarm := httptest.NewRecorder()
+	handler.ServeHTTP(recCapWarm, reqCap)
+	if recCapWarm.Code != http.StatusOK || recCapWarm.Header().Get("X-GM-Cache") != "hit" {
+		t.Fatalf("warm capabilities cache = %q status=%d", recCapWarm.Header().Get("X-GM-Cache"), recCapWarm.Code)
+	}
 
 	// 2. Dashboard SWR: first call misses, second call hits, X-GM-Refresh bypasses.
 	for i, wantState := range []string{"miss", "hit"} {

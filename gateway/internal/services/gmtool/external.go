@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -193,8 +194,12 @@ func (s *Server) ExternalHandlerContext(serviceCtx context.Context, webRoot, pub
 			}
 			reply := map[string]any{"authenticated": true}
 			if peer != nil {
-				capCtx, cancel := context.WithTimeout(diagnostics.New(r.Context()), 3*time.Second)
-				payload := callPeer(capCtx, http.MethodGet, "/api/v1/capabilities", nil, http.Header{})
+				capCtx, cancel := context.WithTimeout(diagnostics.New(r.Context()), 5*time.Second)
+				capURL := &url.URL{Path: "/api/v1/capabilities"}
+				payload, warm := swr.fresh(peer.Hash(), capURL)
+				if !warm {
+					payload = callPeer(capCtx, http.MethodGet, capURL.RequestURI(), nil, http.Header{})
+				}
 				cancel()
 				if payload.errStatus == 0 && payload.status == http.StatusOK {
 					var env map[string]any
@@ -278,6 +283,20 @@ func (s *Server) ExternalHandlerContext(serviceCtx context.Context, webRoot, pub
 				if payload.errStatus != 0 {
 					v1Fail(w, r, payload.errStatus, payload.errCode, payload.errMsg, payload.errRetry)
 					return
+				}
+				if r.URL.Path == "/api/v1/capabilities" && payload.status == http.StatusOK {
+					var envelope map[string]any
+					if json.Unmarshal(payload.body, &envelope) != nil {
+						v1Fail(w, r, 503, "gateway_response", "游戏网关响应读取失败", true)
+						return
+					}
+					data, ok := envelope["data"].(map[string]any)
+					if !ok {
+						v1Fail(w, r, 503, "gateway_response", "游戏网关响应读取失败", true)
+						return
+					}
+					s.enrichCapabilitiesData(data, s.v1CSRF(r), peer.Hash(), queue)
+					payload.body, _ = json.Marshal(envelope)
 				}
 				w.Header().Set("Content-Type", payload.contentType)
 				w.Header().Set("X-GM-Cache", cacheState)

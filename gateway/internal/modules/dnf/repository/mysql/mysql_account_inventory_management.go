@@ -36,7 +36,7 @@ func (s accountInventoryManagementCharacters) ManagementAccountCharacters(ctx co
 // Account assets and the selected character can reside on different shards of
 // one MySQL server. Lock the account first so two roles serialize on one owner.
 func (s *mysqlAccountInventoryStore) WithinInventoryManagement(ctx context.Context, account, character string, apply func(repository.Group, repository.ManagementReceiptStore) error) error {
-	return retryInventoryDeadlock(ctx, func() error { return s.withinInventoryManagement(ctx, account, character, apply) })
+	return retryManagementTx(ctx, func() error { return s.withinInventoryManagement(ctx, account, character, apply) })
 }
 
 func (s *mysqlAccountInventoryStore) withinInventoryManagement(ctx context.Context, account, character string, apply func(repository.Group, repository.ManagementReceiptStore) error) error {
@@ -102,7 +102,10 @@ func (s *mysqlAccountInventoryStore) withinInventoryManagement(ctx context.Conte
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return managementTxCommitError{err: err}
+	}
+	return nil
 }
 
 func (s *mysqlAccountInventoryStore) InventoryManagementLog(ctx context.Context, account string, before int64, limit int) ([]repository.ManagementLogRow, error) {

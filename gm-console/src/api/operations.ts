@@ -8,6 +8,44 @@ import type { ConsoleAPI } from "./console";
 import type { DTO, Pending, Step } from "./model";
 import { segment, ApiError, safeNumber } from "./http";
 const reason = "PurpleMagic 管理操作";
+type BalanceOperation = "gold" | "currency";
+function balanceOperation(path: string): BalanceOperation | undefined {
+  if (path.endsWith("/gold-operations")) return "gold";
+  if (path.endsWith("/currency-adjustments")) return "currency";
+  return undefined;
+}
+function balanceAccountId(path: string, body: DTO): string | undefined {
+  if (body?.accountId) return String(body.accountId);
+  const match = path.match(/\/accounts\/([^/]+)\/currency-adjustments$/);
+  if (!match) return undefined;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+}
+function balanceSnapshot(api: ConsoleAPI, kind: BalanceOperation, accountId?: string): string | undefined {
+  if (kind === "gold") return api.meta.resources.gold?.balance == null ? undefined : String(api.meta.resources.gold.balance);
+  const panel = accountId && api.meta.accountPanel?.accountId === accountId ? api.meta.accountPanel.currency : undefined;
+  const value = panel?.balance ?? (api.meta.resources.currency?.accountId === accountId || !accountId ? api.meta.resources.currency?.balance : undefined);
+  return value == null ? undefined : String(value);
+}
+function balanceRevision(api: ConsoleAPI, kind: BalanceOperation, accountId?: string): string | undefined {
+  if (kind === "gold") return api.meta.resources.gold?.revision;
+  const panel = accountId && api.meta.accountPanel?.accountId === accountId ? api.meta.accountPanel.currency : undefined;
+  return panel?.revision || (api.meta.resources.currency?.accountId === accountId || !accountId ? api.meta.resources.currency?.revision : undefined);
+}
+function revisionConflictWithChangedBalance() {
+  return new ApiError("余额已变化，已刷新最新余额，请核对后重新提交", 409, "revision_conflict");
+}
+async function refreshRevisionConflict(api: ConsoleAPI, path: string, accountId: string | undefined, before: string | undefined) {
+  const kind = balanceOperation(path);
+  if (!kind) return false;
+  await api.balances([kind], kind === "currency" ? accountId : undefined);
+  const after = balanceSnapshot(api, kind, accountId);
+  if (before === undefined || after === undefined || after !== before) throw revisionConflictWithChangedBalance();
+  return true;
+}
 function changed(a: unknown, b: unknown) {
   return !(Object.is(a, b) || (Number.isNaN(a) && Number.isNaN(b)));
 }
@@ -48,7 +86,22 @@ export async function prepareOperation(
     body: DTO,
     refreshRead?: string,
   ) => {
-    const data = await api.http.post(path + "/preview", body);
+    const kind = balanceOperation(path);
+    const targetAccountId = kind ? balanceAccountId(path, body) : undefined;
+    const before = kind ? balanceSnapshot(api, kind, targetAccountId) : undefined;
+    let data: DTO;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        data = await api.http.post(path + "/preview", body);
+        break;
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 409 && e.code === "revision_conflict" && kind && attempt === 0)) throw e;
+        await refreshRevisionConflict(api, path, targetAccountId, before);
+        const revision = balanceRevision(api, kind, targetAccountId);
+        if (!revision) throw revisionConflictWithChangedBalance();
+        body = { ...body, revision };
+      }
+    }
     if (path.endsWith("/inventory-operations")) p.inventoryForceAvailable = data.forceAvailable === true;
     return add(
       label,
@@ -703,33 +756,55 @@ export async function executeOperation(api: ConsoleAPI, p: Pending) {
       step.result = task;
     } else {
       api.persistPending();
-      try {
-        const response = await api.http.raw(
-          step.path,
-          step.method || "POST",
-          step.body,
-          step.id,
-          undefined,
-          step.headers,
-        );
-        step.result = response.data ?? response;
-        if (step.path === "/api/v1/mail/send" &&
-            (step.result?.failed !== 0 || step.result.sent !== step.body.recipients.length)) {
-          throw new Error("部分收件人尚未确认投递，请使用原回执补发");
-        }
-      } catch (e) {
-        // Campaign state writes are revision guarded; recover only the exact desired readback.
-        if (
-          e instanceof ApiError &&
-          e.status === 409 &&
-          step.path.match(/\/benefits\/[^/]+\/state$/)
-        ) {
-          const { data } = await api.http.fresh(
-            step.path.replace(/\/state$/, ""),
+      const kind = balanceOperation(step.path);
+      const targetAccountId = kind ? balanceAccountId(step.path, step.body) : undefined;
+      const before = kind ? balanceSnapshot(api, kind, targetAccountId) : undefined;
+      let retried = false;
+      for (;;) {
+        try {
+          const response = await api.http.raw(
+            step.path,
+            step.method || "POST",
+            step.body,
+            step.id,
+            undefined,
+            step.headers,
           );
-          if (data.enabled !== step.body.enabled) throw e;
-          step.result = data;
-        } else throw e;
+          step.result = response.data ?? response;
+          if (step.path === "/api/v1/mail/send" &&
+              (step.result?.failed !== 0 || step.result.sent !== step.body.recipients.length)) {
+            throw new Error("部分收件人尚未确认投递，请使用原回执补发");
+          }
+          break;
+        } catch (e) {
+          // Campaign state writes are revision guarded; recover only the exact desired readback.
+          if (
+            e instanceof ApiError &&
+            e.status === 409 &&
+            step.path.match(/\/benefits\/[^/]+\/state$/)
+          ) {
+            const { data } = await api.http.fresh(
+              step.path.replace(/\/state$/, ""),
+            );
+            if (data.enabled !== step.body.enabled) throw e;
+            step.result = data;
+            break;
+          }
+          if (!(e instanceof ApiError && e.status === 409 && e.code === "revision_conflict" && kind && !retried)) throw e;
+          await refreshRevisionConflict(api, step.path, targetAccountId, before);
+          const revision = balanceRevision(api, kind, targetAccountId);
+          if (!revision) throw revisionConflictWithChangedBalance();
+          step.body = { ...step.body, revision };
+          // Gold commits carry a preview-bound plan token. Re-preview once
+          // with the refreshed revision before retrying the same idempotent
+          // commit key.
+          if (kind === "gold" && step.body.planToken) {
+            const { planToken: _old, ...previewBody } = step.body;
+            const preview = await api.http.post(step.path + "/preview", previewBody);
+            step.body = { ...step.body, planToken: preview.planToken };
+          }
+          retried = true;
+        }
       }
     }
     if (step.result?.kind === "inventory-operation") {

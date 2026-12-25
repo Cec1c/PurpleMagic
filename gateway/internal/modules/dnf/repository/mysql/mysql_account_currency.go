@@ -17,6 +17,14 @@ type accountCurrencyRepository struct {
 }
 
 var _ repository.AccountCurrencyWriter = (*accountCurrencyRepository)(nil)
+var _ repository.AccountCurrencyReader = (*accountCurrencyRepository)(nil)
+
+func (s *accountCurrencyRepository) LoadAccountCurrency(ctx context.Context, id string) (repository.AccountRecord, bool, error) {
+	if err := repository.TransactionKeyError(ctx, s.accountID, id); err != nil {
+		return repository.AccountRecord{}, false, err
+	}
+	return loadAccountCurrency(ctx, s.router, id)
+}
 
 func (s *accountCurrencyRepository) SaveMetadataEntry(ctx context.Context, id, key, value string, at time.Time) error {
 	if err := repository.TransactionKeyError(ctx, s.accountID, id); err != nil {
