@@ -43,6 +43,15 @@ func matchExternalSWRPolicy(u *url.URL) (externalSWRPolicy, bool) {
 		return externalSWRPolicy{softTTL: 5 * time.Minute, hardTTL: time.Hour, tags: []string{"catalog"}}, true
 	}
 	switch p {
+	case "/api/v1/capabilities":
+		if u.RawQuery != "" {
+			return externalSWRPolicy{}, false
+		}
+		return externalSWRPolicy{
+			softTTL: 30 * time.Second,
+			hardTTL: 5 * time.Minute,
+			tags:    []string{"capabilities"},
+		}, true
 	case "/api/v1/dashboard":
 		if u.RawQuery != "" {
 			return externalSWRPolicy{}, false
@@ -582,4 +591,30 @@ func (c *externalReadCache) fetch(
 	case <-flight.done:
 		return flight.payload, "miss", true
 	}
+}
+
+// fresh returns only an unexpired warm entry. Login uses this non-blocking
+// lookup so a previously fetched capabilities snapshot can be embedded
+// instantly, while a cold login still performs the normal bounded probe.
+func (c *externalReadCache) fresh(peerHash string, u *url.URL) (externalPeerPayload, bool) {
+	_, ok := matchExternalSWRPolicy(u)
+	if !ok {
+		return externalPeerPayload{}, false
+	}
+	key := canonicalSWRKey(peerHash, u)
+	now := c.now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entry, found := c.entries[key]
+	if !found || !now.Before(entry.softUntil) {
+		return externalPeerPayload{}, false
+	}
+	if entry.dashboard {
+		nowDay, _, _ := dashboardBounds(now)
+		if !entry.observedDay.Equal(nowDay) {
+			return externalPeerPayload{}, false
+		}
+	}
+	entry.lastUsed = now
+	return externalPeerPayload{status: http.StatusOK, contentType: entry.contentType, body: append([]byte(nil), entry.body...)}, true
 }

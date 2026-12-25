@@ -30,11 +30,13 @@ func (s characterManagementReceipts) Append(ctx context.Context, key string, raw
 }
 
 func (s *mysqlCharStore) WithinCharacterManagement(ctx context.Context, accountID, characterID string, apply func(repository.Group, repository.ManagementReceiptStore) error) error {
-	return s.withinCharacterManagement(ctx, accountID, characterID, "character_management_operations", apply)
+	return retryManagementTx(ctx, func() error {
+		return s.withinCharacterManagement(ctx, accountID, characterID, "character_management_operations", apply)
+	})
 }
 
 func (s *mysqlCharStore) WithinInventoryManagement(ctx context.Context, accountID, characterID string, apply func(repository.Group, repository.ManagementReceiptStore) error) error {
-	return retryInventoryDeadlock(ctx, func() error {
+	return retryManagementTx(ctx, func() error {
 		return s.withinCharacterManagement(ctx, accountID, characterID, "inventory_management_operations", apply)
 	})
 }
@@ -43,8 +45,10 @@ func (s *mysqlCharStore) WithinCharacterGold(ctx context.Context, accountID, cha
 	if apply == nil {
 		return errors.New("invalid gold operation")
 	}
-	return s.withinCharacterManagementRouter(ctx, accountID, characterID, "character_gold_operations", func(r mysqlRouter, receipts repository.ManagementReceiptStore) error {
-		return apply(&mysqlCharacterGoldStore{base: &mysqlCharStore{mysqlStoreBase: mysqlStoreBase{router: r}}, account: accountID, character: characterID}, receipts)
+	return retryManagementTx(ctx, func() error {
+		return s.withinCharacterManagementRouter(ctx, accountID, characterID, "character_gold_operations", func(r mysqlRouter, receipts repository.ManagementReceiptStore) error {
+			return apply(&mysqlCharacterGoldStore{base: &mysqlCharStore{mysqlStoreBase: mysqlStoreBase{router: r}}, account: accountID, character: characterID}, receipts)
+		})
 	})
 }
 
@@ -138,7 +142,10 @@ func (s *mysqlCharStore) withinCharacterManagementRouter(ctx context.Context, ac
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return managementTxCommitError{err: err}
+	}
+	return nil
 }
 
 func (s *mysqlCharStore) CharacterManagementLog(ctx context.Context, id string, before int64, limit int) ([]repository.ManagementLogRow, error) {

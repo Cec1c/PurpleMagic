@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -51,6 +52,63 @@ func TestPrivateIdentityGenerationAndBrowserIsolation(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatal("unauthenticated call reached handler", calls)
+	}
+}
+
+func TestClientRetriesTransientGETOnce(t *testing.T) {
+	token, hash := strings.Repeat("t", 48), strings.Repeat("a", 64)
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			if hijacker, ok := w.(http.Hijacker); ok {
+				conn, _, err := hijacker.Hijack()
+				if err == nil {
+					_ = conn.Close()
+					return
+				}
+			}
+			t.Fatal("test server does not support hijacking")
+		}
+		w.Header().Set("X-PurpleMagic-Protocol", Version)
+		w.Header().Set("X-PVF-SHA256", hash)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer server.Close()
+	c, err := New(Config{URL: server.URL, Token: token, PVFSHA256: hash})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := c.Do(context.Background(), http.MethodGet, "/capabilities", nil, http.Header{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if calls.Load() != 2 || res.StatusCode != http.StatusOK {
+		t.Fatalf("calls=%d status=%d", calls.Load(), res.StatusCode)
+	}
+
+	// Non-idempotent POST writes must never be retried on transport EOF/reset.
+	var postCalls atomic.Int32
+	postServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		postCalls.Add(1)
+		if hijacker, ok := w.(http.Hijacker); ok {
+			if conn, _, err := hijacker.Hijack(); err == nil {
+				_ = conn.Close()
+				return
+			}
+		}
+		t.Fatal("test server does not support hijacking")
+	}))
+	defer postServer.Close()
+	postClient, err := New(Config{URL: postServer.URL, Token: token, PVFSHA256: hash})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := postClient.Do(context.Background(), http.MethodPost, "/api/v1/accounts/1/currency-adjustments", []byte(`{}`), http.Header{}); err == nil {
+		t.Fatal("expected transport error on hijacked POST")
+	}
+	if postCalls.Load() != 1 {
+		t.Fatalf("POST was retried: calls=%d want=1", postCalls.Load())
 	}
 }
 func TestPeerRejectsRedirectAndChangedGeneration(t *testing.T) {

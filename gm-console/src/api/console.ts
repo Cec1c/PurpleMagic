@@ -1620,18 +1620,37 @@ export class ConsoleAPI {
       // Transient network jitter or abort during background auto-refresh is silently ignored.
     }
   }
-  async balances(names = ["gold", "currency"]) {
+  async balances(names = ["gold", "currency"], accountId?: string) {
     const id = this.current, c = this.state.characters.find(c => c.id === id);
-    if (!c) return;
+    const walletAccountId = accountId || c?.accountId;
+    if (!c && !walletAccountId) return;
     const signal = this.signal("balances");
     await Promise.all(names.map(async name => {
       if (!this.meta.features[name + ".read"]) return;
-      const path = name === "gold" ? `characters/${segment(id)}/gold` : `accounts/${segment(c.accountId)}/currency`;
+      if (name === "gold" && !c) return;
+      if (name === "currency" && !walletAccountId) return;
+      const path = name === "gold" ? `characters/${segment(id)}/gold` : `accounts/${segment(walletAccountId!)}/currency`;
       const {data} = await this.http.get(`/api/v1/${path}`, signal);
-      if (signal.aborted || this.current !== id) return;
-      this.meta.resources[name] = data;
-      if (name === "gold") this.patch({characters:this.state.characters.map(c => c.id === id ? {...c, gold:safeNumber(data.balance)} : c)});
-      else this.patch({accounts:this.state.accounts.map(a => a.id === c.accountId ? {...a, points:safeNumber(data.balance), rawPoints:data.balance} : a)});
+      if (signal.aborted || (name === "gold" && this.current !== id)) return;
+      if (name === "gold") {
+        this.meta.resources[name] = data;
+        this.patch({characters:this.state.characters.map(c => c.id === id ? {...c, gold:safeNumber(data.balance)} : c)});
+      } else {
+        if (this.current === id && c?.accountId === walletAccountId) this.meta.resources[name] = data;
+        const panel = this.meta.accountPanel;
+        if (panel && panel.accountId === walletAccountId) {
+          this.meta.accountPanel = {
+            accountId: panel.accountId,
+            loading: panel.loading,
+            error: panel.error,
+            currency: data,
+            account: panel.account ? {...panel.account, points:safeNumber(data.balance), rawPoints:data.balance} : undefined,
+            premium: panel.premium,
+            adventureName: panel.adventureName,
+          };
+        }
+        this.patch({accounts:this.state.accounts.map(a => a.id === walletAccountId ? {...a, points:safeNumber(data.balance), rawPoints:data.balance} : a)});
+      }
     }));
   }
   async growth(names = ["level", "skillPoints", "profession", "adventure"]) {

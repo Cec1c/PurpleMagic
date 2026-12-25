@@ -1,6 +1,7 @@
 package gmtool
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -92,28 +93,43 @@ func (s *Server) v1GoldOperation(w http.ResponseWriter, r *http.Request) {
 		actor = "管理凭据 " + s.cfg.LoginKeySHA256[:12]
 	}
 	command := adminops.GoldCommand{AccountID: c.AccountID, CharacterID: c.CharacterID, Action: body.Action, Amount: body.Amount, Revision: body.Revision, Reason: body.Reason, Actor: actor, PlanToken: body.PlanToken, Key: key}
-	if commit {
-		old, found, e := adminops.LookupGoldOperation(r.Context(), u, command)
-		if found || e != nil {
-			s.v1GoldResult(w, r, old, e)
-			return
-		}
-	}
 	identity := command
 	identity.PlanToken = ""
 	fingerprint := adminops.GoldIdentity(identity)
+	var verifiedOffline adminops.QuestOfflineCheck
 	if commit {
 		raw, e := s.v1CursorAfter(command.PlanToken, "gold-plan", fingerprint)
 		at, parseErr := strconv.ParseInt(raw, 10, 64)
 		age := time.Since(time.Unix(at, 0))
 		if e != nil || parseErr != nil || age < 0 || age > 10*time.Minute {
+			if old, found, lookupErr := adminops.LookupGoldOperation(r.Context(), u, command); found || (lookupErr != nil && !errors.Is(lookupErr, adminops.ErrGoldInput)) {
+				s.v1GoldResult(w, r, old, lookupErr)
+				return
+			}
 			v1Fail(w, r, 409, "plan_conflict", "金币预览已过期或内容已变更，请重新预览", false)
 			return
 		}
+		// The runtime proof is a cross-process RPC. Complete it before opening
+		// the management transaction so account and character row locks never
+		// wait on the game service.
+		check := s.v1CharacterEditCheck(command.AccountID)
+		if check == nil {
+			s.v1GoldResult(w, r, adminops.GoldReceipt{}, adminops.ErrRuntimeUnavailable)
+			return
+		}
+		if e := check(r.Context(), command.CharacterID); e != nil {
+			if old, found, lookupErr := adminops.LookupGoldOperation(r.Context(), u, command); found || (lookupErr != nil && !errors.Is(lookupErr, adminops.ErrGoldInput)) {
+				s.v1GoldResult(w, r, old, lookupErr)
+				return
+			}
+			s.v1GoldResult(w, r, adminops.GoldReceipt{}, e)
+			return
+		}
+		verifiedOffline = func(context.Context, string) error { return nil }
 	} else {
 		command.PlanToken = ""
 	}
-	result, err := adminops.RunGoldOperation(r.Context(), u, command, commit, s.v1CharacterEditCheck(command.AccountID))
+	result, err := adminops.RunGoldOperation(r.Context(), u, command, commit, verifiedOffline)
 	if err == nil && !commit {
 		token := s.v1CursorToken("gold-plan", fingerprint, strconv.FormatInt(time.Now().Unix(), 10))
 		v1Reply(w, r, 200, v1Envelope{Data: map[string]any{"receipt": result, "planToken": token}})
@@ -134,6 +150,8 @@ func (s *Server) v1GoldResult(w http.ResponseWriter, r *http.Request, result adm
 		v1Fail(w, r, 409, "character_online", "角色在线；到系统设置里打开“碳铀模式”来强制数据写入", false)
 	case errors.Is(err, adminops.ErrRuntimeUnavailable):
 		v1Fail(w, r, 503, "runtime_unavailable", "暂时无法取得账号编辑状态", true)
+	case errors.Is(err, context.DeadlineExceeded):
+		v1Fail(w, r, 504, "runtime_timeout", "取得账号编辑状态超时，请稍后重试", true)
 	case errors.Is(err, adminops.ErrGoldInput):
 		v1Fail(w, r, 422, "invalid_amount", "请检查操作原因和金币数量，变更后的金币须在 0 至 2147483647 之间", false)
 	case errors.Is(err, adminops.ErrGoldBalance):

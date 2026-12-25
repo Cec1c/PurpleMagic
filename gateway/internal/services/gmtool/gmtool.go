@@ -185,7 +185,7 @@ func newServer(cfg Config, deps Deps, managed bool) (*Server, error) {
 		if err != nil {
 			return nil, errors.New("GM database configuration invalid")
 		}
-		db.SetMaxOpenConns(16)
+		db.SetMaxOpenConns(32)
 		db.SetMaxIdleConns(16)
 		db.SetConnMaxLifetime(15 * time.Minute)
 		db.SetConnMaxIdleTime(5 * time.Minute)

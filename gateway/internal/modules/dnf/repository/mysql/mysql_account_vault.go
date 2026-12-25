@@ -165,6 +165,10 @@ func (s *mysqlAccountVaultStore) SaveAccountVault(ctx context.Context, state rep
 	return nil
 }
 func (s *mysqlAccountStore) WithinAccountVault(ctx context.Context, id string, fn func(repository.AccountVaultRepository, repository.ManagementReceiptStore) error) error {
+	return retryManagementTx(ctx, func() error { return s.withinAccountVault(ctx, id, fn) })
+}
+
+func (s *mysqlAccountStore) withinAccountVault(ctx context.Context, id string, fn func(repository.AccountVaultRepository, repository.ManagementReceiptStore) error) error {
 	if id == "" || fn == nil {
 		return repository.ErrResourceRange
 	}
@@ -200,7 +204,10 @@ func (s *mysqlAccountStore) WithinAccountVault(ctx context.Context, id string, f
 	if e = ctx.Err(); e != nil {
 		return e
 	}
-	return tx.Commit()
+	if e := tx.Commit(); e != nil {
+		return managementTxCommitError{err: e}
+	}
+	return nil
 }
 func (s *mysqlAccountStore) AccountVaultLog(ctx context.Context, id string, before int64, limit int) ([]repository.ManagementLogRow, error) {
 	return readAccountManagementLog(ctx, s.router, accountVaultOperationsTable, id, before, limit)

@@ -106,7 +106,7 @@ func Open(ctx context.Context, cfg Config, log func(string, ...any)) (_ *Module,
 		if e != nil {
 			return nil, errors.New("management database configuration invalid")
 		}
-		db.SetMaxOpenConns(16)
+		db.SetMaxOpenConns(32)
 		db.SetMaxIdleConns(16)
 		db.SetConnMaxLifetime(15 * time.Minute)
 		db.SetConnMaxIdleTime(5 * time.Minute)

@@ -98,11 +98,17 @@ func AdjustCurrency(ctx context.Context, u repository.AccountManagementUnitOfWor
 			result = old.Receipt
 			return nil
 		}
-		a, found, e := accounts.Load(ctx, c.AccountID)
+		var a repository.AccountRecord
+		var accountFound bool
+		if reader, ok := accounts.(repository.AccountCurrencyReader); ok {
+			a, accountFound, e = reader.LoadAccountCurrency(ctx, c.AccountID)
+		} else {
+			a, accountFound, e = accounts.Load(ctx, c.AccountID)
+		}
 		if e != nil {
 			return e
 		}
-		if !found || a.AccountID != c.AccountID {
+		if !accountFound || a.AccountID != c.AccountID {
 			return ErrAccount
 		}
 		if CurrencyRevision(a) != c.Revision {

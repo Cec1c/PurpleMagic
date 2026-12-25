@@ -89,6 +89,10 @@ func (s accountManagementReceipts) Append(ctx context.Context, key string, raw [
 }
 
 func (s *mysqlAccountStore) WithinAccountManagement(ctx context.Context, id string, apply func(repository.AccountRepository, repository.ManagementReceiptStore) error) error {
+	return retryManagementTx(ctx, func() error { return s.withinAccountManagement(ctx, id, apply) })
+}
+
+func (s *mysqlAccountStore) withinAccountManagement(ctx context.Context, id string, apply func(repository.AccountRepository, repository.ManagementReceiptStore) error) error {
 	if apply == nil || id == "" {
 		return errors.New("invalid account operation")
 	}
@@ -128,7 +132,10 @@ func (s *mysqlAccountStore) WithinAccountManagement(ctx context.Context, id stri
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return managementTxCommitError{err: err}
+	}
+	return nil
 }
 
 func (s *mysqlAccountStore) AccountManagementLog(ctx context.Context, id string, before int64, limit int) ([]repository.ManagementLogRow, error) {

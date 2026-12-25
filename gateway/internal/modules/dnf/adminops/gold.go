@@ -60,7 +60,7 @@ func CharacterGoldBalance(c repository.CharacterRecord) (int64, error) {
 	return b, nil
 }
 func CharacterGoldRevision(c repository.CharacterRecord) string {
-	raw, _ := json.Marshal([]any{c.CharacterID, c.AccountID, c.Stats["gold"], c.Stats["gm_gold_sequence_v1"], c.Stats["delete_flag"], c.UpdatedAt.UTC()})
+	raw, _ := json.Marshal([]any{c.CharacterID, c.AccountID, c.Stats["gold"], c.Stats["gm_gold_sequence_v1"], c.Stats["delete_flag"]})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }

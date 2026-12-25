@@ -12,6 +12,18 @@ function api() {
  const a = new ConsoleAPI(()=>{});a.character=async()=>{};a.enter=async()=>{};return a;
 }
 
+function balanceFixture() {
+ const a = api();
+ a.current = '10';
+ a.state.characters = [{id:'10',accountId:'a',name:'角色',gold:100}];
+ a.state.accounts = [{id:'a',name:'账号',points:100,rawPoints:'100'}];
+ a.meta.features = {'gold.write':true,'gold.read':true,'currency.write':true,'currency.read':true};
+ a.meta.resources.gold = {accountId:'a',balance:'100',revision:'old-gold'};
+ a.meta.resources.currency = {accountId:'a',balance:'100',revision:'old-currency'};
+ return a;
+}
+const conflict = () => new Response(JSON.stringify({error:{code:'revision_conflict',message:'changed',retryable:false}}),{status:409,headers:{'Content-Type':'application/json'}});
+
 test('failed operation releases the workspace; completed operations are pruned while unfinished ones stay recoverable',async()=>{
  storage.clear();const a=api();const calls=[];
  a.http.fetcher=async(path,init)=>{calls.push({path,body:init.body,id:init.headers['Idempotency-Key']});throw Error('queue unavailable');};
@@ -26,6 +38,62 @@ test('failed operation releases the workspace; completed operations are pruned w
  restored.http.fetcher=async(path,init)=>{calls.push({path,body:init.body,id:init.headers['Idempotency-Key']});return response({id:'first-receipt'});};
  await restored.confirm(first.id);assert.deepEqual(calls[0],calls[1]);assert.equal(calls.length,2);
  assert.equal(restored.meta.pending.completed,true);assert.equal(restored.operationReceipts().length,0);
+});
+
+test('gold preview refreshes an unchanged balance and retries once with the new revision',async()=>{
+ storage.clear();const a=balanceFixture(),calls=[];let preview=0;
+ a.http.fetcher=async(path,init)=>{
+  calls.push([path,init.method,init.body && JSON.parse(init.body)]);
+  if (init.method === 'GET') return response({characterId:'10',accountId:'a',balance:'100',revision:'fresh-gold'});
+  if (++preview === 1) return conflict();
+  return response({receipt:{kind:'character-gold-operation',revision:'fresh-gold'},planToken:'plan'});
+ };
+ await a.prepare({kind:'character-gold',characterId:'10',gold:200},selection);
+ assert.deepEqual(calls.map(x=>x[0]),['/api/v1/characters/10/gold-operations/preview','/api/v1/characters/10/gold','/api/v1/characters/10/gold-operations/preview']);
+ assert.equal(calls[2][2].revision,'fresh-gold');
+});
+
+test('currency confirmation refreshes an unchanged balance and retries once, while changed balance stays a conflict',async()=>{
+ storage.clear();const a=balanceFixture(),calls=[];let commit=0;
+ a.http.fetcher=async(path,init)=>{
+  calls.push([path,init.method,init.body && JSON.parse(init.body)]);
+  if (init.method === 'GET') return response({accountId:'a',currency:'cera',balance:'100',revision:'fresh-currency'});
+  if (++commit === 1) return conflict();
+  return response({kind:'currency-adjustment',accountId:'a',after:'150',revision:'done'});
+ };
+ await a.prepare({kind:'account-currency',accountId:'a',mode:'add',amountText:'50',standalone:true},selection);
+ await a.confirm();
+ assert.equal(calls.filter(x=>x[1] === 'POST').length,2);
+ assert.equal(calls.find(x=>x[1] === 'POST' && x[2].revision === 'fresh-currency')?.[2].revision,'fresh-currency');
+
+ const changed=balanceFixture();let reads=0;
+ changed.http.fetcher=async(path,init)=>{
+  if (init.method === 'GET') { reads++; return response({accountId:'a',currency:'cera',balance:'101',revision:'changed'}); }
+  return conflict();
+ };
+ await changed.prepare({kind:'account-currency',accountId:'a',mode:'add',amountText:'50',standalone:true},selection);
+ await assert.rejects(changed.confirm(),e=>e.code === 'revision_conflict' && /余额已变化/.test(e.message));
+ assert.equal(reads,1);
+
+ // Standalone account-panel adjustment when another character (or no character) is selected must refresh the path accountId.
+ const panelApi=api();
+ panelApi.current='99';
+ panelApi.state.characters=[{id:'99',accountId:'other',name:'其他角色',gold:10}];
+ panelApi.state.accounts=[{id:'other',name:'其他账号',points:999,rawPoints:'999'},{id:'acct-b',name:'目标账号',points:200,rawPoints:'200'}];
+ panelApi.meta.features={'currency.write':true,'currency.read':true};
+ panelApi.meta.resources.currency={accountId:'other',balance:'999',revision:'other-rev'};
+ panelApi.meta.accountPanel={accountId:'acct-b',loading:false,error:'',currency:{accountId:'acct-b',balance:'200',revision:'old-b'},account:{id:'acct-b',name:'目标账号',points:200,rawPoints:'200'}};
+ const panelCalls=[];let panelCommit=0;
+ panelApi.http.fetcher=async(path,init)=>{
+  panelCalls.push([path,init.method,init.body && JSON.parse(init.body)]);
+  if (init.method === 'GET') return response({accountId:'acct-b',currency:'cera',balance:'200',revision:'fresh-b'});
+  if (++panelCommit === 1) return conflict();
+  return response({kind:'currency-adjustment',accountId:'acct-b',after:'250',revision:'done-b'});
+ };
+ await panelApi.prepare({kind:'account-currency',accountId:'acct-b',mode:'add',amountText:'50',standalone:true},selection);
+ await panelApi.confirm();
+ assert.deepEqual(panelCalls.filter(x=>x[1]==='GET').map(x=>x[0]),['/api/v1/accounts/acct-b/currency']);
+ assert.equal(panelCalls.filter(x=>x[1]==='POST')[1][2].revision,'fresh-b');
 });
 
 test('old single-receipt storage migrates without blocking a new preparation',async()=>{

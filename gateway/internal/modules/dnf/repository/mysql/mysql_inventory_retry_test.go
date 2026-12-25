@@ -16,8 +16,10 @@ func TestInventoryDeadlockRetry(t *testing.T) {
 		failure  error
 		attempts int
 	}{
-		{"deadlock", fmt.Errorf("transaction: %w", &driver.MySQLError{Number: 1213}), 3},
-		{"lock-timeout", &driver.MySQLError{Number: 1205}, 1},
+		{"deadlock", fmt.Errorf("transaction: %w", &driver.MySQLError{Number: 1213}), 5},
+		{"record-changed", &driver.MySQLError{Number: 1020}, 5},
+		{"lock-timeout", &driver.MySQLError{Number: 1205}, 5},
+		{"commit-ambiguous-1213", managementTxCommitError{err: &driver.MySQLError{Number: 1213}}, 1},
 		{"unknown-commit", io.ErrUnexpectedEOF, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
