@@ -17,6 +17,7 @@ import (
 
 	"dnf90.local/gateway/internal/modules/dnf/jobmap"
 	dnfpvf "dnf90.local/gateway/internal/modules/dnf/pvf"
+	platformpvf "dnf90.local/gateway/internal/platform/pvf"
 )
 
 // 物品索引：A21 的发放页依赖一个可搜索的物品表（id/名称/类型/品级/等级/期限）。
@@ -358,19 +359,48 @@ func (ix *itemIndex) build(ctx context.Context) error {
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 
-	entries := make([]itemEntry, 0, len(ids))
-	for _, id := range ids {
-		if err := ctx.Err(); err != nil {
+	entries := make([]itemEntry, len(ids))
+	paths := make([]string, len(ids))
+	for pos, id := range ids {
+		entries[pos] = refs[id]
+		paths[pos] = entries[pos].documentPath()
+	}
+	if batch, ok := source.(textBatchReader); ok {
+		// 归档来源按归档顺序批量读文本：每个压缩组只解压一次，避免 20 万条物品
+		// 逐条随机解压所在组。结果仍按物品 ID 顺序回填，条目顺序不变。
+		positions := make(map[string][]int, len(paths))
+		for pos, documentPath := range paths {
+			key := itemTextBatchKey(documentPath)
+			positions[key] = append(positions[key], pos)
+		}
+		if err := batch.ReadTexts(paths, func(documentPath, text string) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			for _, pos := range positions[itemTextBatchKey(documentPath)] {
+				parseItemEntryText(&entries[pos], text)
+			}
+			return nil
+		}); err != nil {
 			return err
 		}
-		entry := refs[id]
-		parseItemEntry(source, &entry)
-		if strings.TrimSpace(entry.Name) == "" {
+	} else {
+		for pos := range entries {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			parseItemEntry(source, &entries[pos])
+		}
+	}
+	kept := make([]itemEntry, 0, len(entries))
+	for pos := range entries {
+		if strings.TrimSpace(entries[pos].Name) == "" {
 			// 没有名字的条目对发放页没有意义，且会让搜索出现空白行。
 			continue
 		}
-		entries = append(entries, entry)
+		kept = append(kept, entries[pos])
 	}
+	entries = kept
 
 	if err := ctx.Err(); err != nil {
 		return err
@@ -457,16 +487,31 @@ func collectItemRefs(source dnfpvf.Source, listPath, kind string, out map[uint32
 	return nil
 }
 
+// textBatchReader 是归档来源（platformpvf.DiskArchive）提供的批量文本读取
+// 能力：一次按归档顺序读多份文本，每个压缩组最多解压一次。离线索引构建
+// 在来源支持时走批量路径；其它来源（测试替身、内存档）继续逐条 ReadText。
+type textBatchReader interface {
+	ReadTexts(paths []string, visit platformpvf.TextBatchVisitor) error
+}
+
 func parseItemEntry(source dnfpvf.Source, entry *itemEntry) {
 	if source == nil || entry == nil {
 		return
 	}
-	path := entry.documentPath()
-	text, err := source.ReadText(path)
+	text, err := source.ReadText(entry.documentPath())
 	if err != nil {
 		entry.Invalid = true
 		return
 	}
+	parseItemEntryText(entry, text)
+}
+
+// parseItemEntryText 解析已读出的物品文档文本，供逐条与批量两条路径共用。
+func parseItemEntryText(entry *itemEntry, text string) {
+	if entry == nil {
+		return
+	}
+	path := entry.documentPath()
 	document, err := dnfpvf.Parse(path, text)
 	if err != nil {
 		entry.Invalid = true
