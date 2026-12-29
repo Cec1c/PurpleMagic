@@ -447,6 +447,108 @@ func (d *DiskArchive) ReadText(value string) (string, error) {
 	return text, nil
 }
 
+// TextBatchVisitor receives one decoded text per requested path during
+// ReadTexts. Returning an error stops the batch and is returned to the caller.
+type TextBatchVisitor func(path, text string) error
+
+// ReadTexts is the offline batch counterpart of ReadText: it makes one ordered
+// directory scan for every requested path and decompresses each touched
+// archive group at most once, visiting texts in archive order. Missing paths
+// are skipped and duplicate requests are visited once, under the caller's
+// spelling. It holds the archive lock for the whole batch and expects the
+// visitor not to call back into the archive; online reads should keep using
+// ReadText.
+func (d *DiskArchive) ReadTexts(paths []string, visit TextBatchVisitor) error {
+	if visit == nil {
+		return errors.New("PVF text batch requires a visitor")
+	}
+	if d == nil {
+		return ErrDiskClosed
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.core == nil {
+		return ErrDiskClosed
+	}
+	type batchRequest struct {
+		path  string
+		key   string
+		sum   [32]byte
+		item  fileItem
+		found bool
+	}
+	requests := make([]batchRequest, 0, len(paths))
+	seen := make(map[string]struct{}, len(paths))
+	for _, value := range paths {
+		key := pathKey(value)
+		if key == "" {
+			continue
+		}
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		requests = append(requests, batchRequest{path: value, key: key, sum: sha256.Sum256([]byte(key))})
+	}
+	if len(requests) == 0 {
+		return nil
+	}
+	sort.Slice(requests, func(i, j int) bool { return bytes.Compare(requests[i].sum[:], requests[j].sum[:]) < 0 })
+	next := 0
+	var matched []int
+	for position := int64(0); position < d.count && next < len(requests); position++ {
+		rec, err := d.readRecord(position)
+		if err != nil {
+			return err
+		}
+		for next < len(requests) && bytes.Compare(requests[next].sum[:], rec[:32]) < 0 {
+			// Requested paths absent from the archive sort before this record.
+			next++
+		}
+		if next < len(requests) && bytes.Equal(requests[next].sum[:], rec[:32]) {
+			requests[next].item = recordItem(rec)
+			requests[next].found = true
+			matched = append(matched, next)
+			next++
+		}
+	}
+	// Visit matched requests in archive order: group by chunk, then by offset
+	// inside the chunk.
+	sort.Slice(matched, func(i, j int) bool {
+		a, b := requests[matched[i]].item, requests[matched[j]].item
+		if a.chunkIndex != b.chunkIndex {
+			return a.chunkIndex < b.chunkIndex
+		}
+		return a.dataOffset < b.dataOffset
+	})
+	currentChunk := -1
+	var chunk []byte
+	for _, at := range matched {
+		request := requests[at]
+		item := request.item
+		if item.chunkIndex != currentChunk {
+			loaded, err := d.chunk(item.chunkIndex)
+			if err != nil {
+				return err
+			}
+			chunk = loaded
+			currentChunk = item.chunkIndex
+		}
+		if item.dataOffset < 0 || item.dataSize < 0 || item.dataOffset > len(chunk) || item.dataSize > len(chunk)-item.dataOffset {
+			return ErrInvalidArchive
+		}
+		actual := joinArchivePath(d.core.resolveString(item.pathOffset), d.core.resolveString(item.nameOffset))
+		if pathKey(actual) != request.key {
+			return ErrInvalidArchive
+		}
+		text := d.core.decodeText(item.dataType, chunk[item.dataOffset:item.dataOffset+item.dataSize])
+		if err := visit(request.path, strings.Clone(text)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (d *DiskArchive) chunk(idx int) ([]byte, error) {
 	if chunk, ok := d.chunks.get(idx); ok {
 		return chunk, nil

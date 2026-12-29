@@ -207,6 +207,147 @@ func TestDiskIndexRejectsMismatchTruncationCorruptionAndOverwrite(t *testing.T) 
 	}
 }
 
+func TestDiskReadTextsMatchesReadText(t *testing.T) {
+	for _, protected := range []bool{false, true} {
+		t.Run(map[bool]string{false: "nkpi", true: "protected"}[protected], func(t *testing.T) {
+			path, idx, digest, ref := diskFixture(t, protected)
+			d, err := OpenDisk(path, idx, digest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			var paths []string
+			for _, file := range ref.files {
+				if _, err := ref.ReadText(file.ArchivePath); err != nil {
+					continue
+				}
+				paths = append(paths, file.ArchivePath)
+			}
+			if len(paths) == 0 {
+				t.Fatal("fixture has no readable files")
+			}
+			// Mixed spelling, duplicate requests and absent paths.
+			queries := append([]string{}, paths...)
+			for _, value := range paths {
+				queries = append(queries, strings.ToUpper(strings.ReplaceAll(value, "/", "\\")))
+			}
+			queries = append(queries, "missing", "Missing/Path", "")
+			ordinary := map[string]string{}
+			for _, value := range queries {
+				if text, err := d.ReadText(value); err == nil {
+					ordinary[pathKey(value)] = text
+				}
+			}
+			got := map[string]string{}
+			var order []string
+			if err := d.ReadTexts(queries, func(value, text string) error {
+				key := pathKey(value)
+				if _, exists := got[key]; exists {
+					t.Fatalf("duplicate visit %q", value)
+				}
+				got[key] = text
+				order = append(order, value)
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != len(ordinary) {
+				t.Fatalf("visited %d texts, ReadText found %d", len(got), len(ordinary))
+			}
+			for key, want := range ordinary {
+				if got[key] != want {
+					t.Fatalf("batch text differs for %q", key)
+				}
+			}
+			if len(order) != len(got) {
+				t.Fatal("order bookkeeping differs")
+			}
+			requested := make(map[string]bool, len(queries))
+			for _, value := range queries {
+				requested[value] = true
+			}
+			for _, value := range order {
+				if !requested[value] {
+					t.Fatalf("batch visited an unrequested spelling %q", value)
+				}
+			}
+			before := d.CacheStats()
+			// A visitor error stops the batch and is returned.
+			sentinel := errors.New("stop")
+			calls := 0
+			if err := d.ReadTexts(paths, func(string, string) error {
+				calls++
+				return sentinel
+			}); !errors.Is(err, sentinel) || calls != 1 {
+				t.Fatalf("visitor error: calls=%d err=%v", calls, err)
+			}
+			if err := d.ReadTexts(paths, nil); err == nil {
+				t.Fatal("nil visitor accepted")
+			}
+			if err := d.ReadTexts(nil, func(string, string) error {
+				t.Fatal("empty batch visited")
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if after := d.CacheStats(); after.TextEntries != before.TextEntries {
+				t.Fatal("batch retained decoded texts in the online cache")
+			}
+			if err := d.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := d.ReadTexts(paths, func(string, string) error { return nil }); !errors.Is(err, ErrDiskClosed) {
+				t.Fatalf("closed archive: %v", err)
+			}
+		})
+	}
+}
+
+func TestRealDiskTextBatchParity(t *testing.T) {
+	path, idx, digest := os.Getenv("GM_DISK_PVF"), os.Getenv("GM_DISK_INDEX"), os.Getenv("GM_DISK_SHA256")
+	if path == "" || idx == "" || digest == "" {
+		t.Skip("set isolated GM_DISK_PVF, GM_DISK_INDEX, GM_DISK_SHA256")
+	}
+	d, err := OpenDisk(path, idx, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	ref, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	want := map[string]string{}
+	for i, file := range ref.files {
+		if i%499 != 0 {
+			continue
+		}
+		text, err := ref.ReadText(file.ArchivePath)
+		if err != nil {
+			continue
+		}
+		paths = append(paths, file.ArchivePath)
+		want[file.ArchivePath] = text
+	}
+	got := map[string]string{}
+	if err := d.ReadTexts(paths, func(value, text string) error {
+		got[value] = text
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(want) {
+		t.Fatalf("batch visited %d, want %d", len(got), len(want))
+	}
+	for value, text := range want {
+		if got[value] != text {
+			t.Fatalf("batch text differs for %q", value)
+		}
+	}
+	t.Logf("%d real-file batch samples match", len(got))
+}
+
 func TestDiskCachesBoundBytesEntriesAndKeepRecent(t *testing.T) {
 	c := newBoundedCache[string, string](10)
 	c.put("a", "12345", 5)

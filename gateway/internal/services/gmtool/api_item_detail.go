@@ -366,11 +366,7 @@ func (s *Server) partSetDetail(ctx context.Context, setID int64) (map[string]any
 	if !found {
 		return nil, nil
 	}
-	setPath := strings.ReplaceAll(strings.TrimSpace(reference.Path), "\\", "/")
-	setPath = path.Clean(setPath)
-	if !strings.HasPrefix(strings.ToLower(setPath), "equipment/") {
-		setPath = path.Clean(path.Join("equipment", setPath))
-	}
+	setPath := partSetDocumentPath(reference.Path)
 	setText, err := source.ReadText(setPath)
 	if err != nil {
 		return nil, fmt.Errorf("读取套装文件失败 set=%d path=%s: %w", setID, setPath, err)
@@ -389,6 +385,20 @@ func (s *Server) partSetDetail(ctx context.Context, setID int64) (map[string]any
 		payload["bonuses"] = bonuses
 	}
 	return payload, nil
+}
+
+// partSetDocumentPath 把 [equipment part set] 里记录的路径规范化为归档内的
+// 读取路径：去空白、`\` 转 `/`、补 `equipment/` 前缀；空路径返回空串。
+func partSetDocumentPath(raw string) string {
+	setPath := strings.ReplaceAll(strings.TrimSpace(raw), "\\", "/")
+	setPath = path.Clean(setPath)
+	if setPath == "" || setPath == "." {
+		return ""
+	}
+	if !strings.HasPrefix(strings.ToLower(setPath), "equipment/") {
+		setPath = path.Clean(path.Join("equipment", setPath))
+	}
+	return setPath
 }
 
 type equipmentSetBonus struct {
